@@ -184,6 +184,6 @@ GROUP BY 1 ORDER BY 1;
 | # | Question | Proposal |
 |---|---|---|
 | 1 | Can a local cell use the result of another local cell by name? | **Decided (M8-0)**: yes, through temporary views and a read-only set in the sandbox (section 5). |
-| 2 | More than one statement in one cell | No, in the first version. |
-| 3 | Parameter values for one run without changing the file | Later ("Run with values…"). |
-| 4 | Output to XLSX with more than one sheet | Later (`-- @output a, b -> out/report.xlsx` with one sheet for each name). |
+| 2 | More than one statement in one cell | **Decided (2026-12-06)**: no, in the first version. One cell is one statement and makes one result, so the name, the truncated mark, and the stale state stay simple. |
+| 3 | Parameter values for one run without changing the file | **Decided (2026-12-06)**: later ("Run with values…"). In the first version, a change in the parameter bar changes the default value in the file (section 4). |
+| 4 | Output to XLSX with more than one sheet | **Decided (2026-12-06)**: later (`-- @output a, b -> out/report.xlsx`, one sheet for each name). In the first version, one output cell writes one sheet. |

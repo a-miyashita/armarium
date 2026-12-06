@@ -189,8 +189,9 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 - In a time zone with daylight saving time, the text order of `timestamptz` values is wrong for one hour
   around the change (`01:30-07:00` is before `01:00-08:00`). Compare with `unixepoch(x)` in such a case. The
   connection can set `TimeZone` to `UTC` to avoid it.
-- REAL values show binary noise in sums (`0.1 + 0.2` → `0.30000000000000004`), as for other sources. Users
-  write `round(sum(x), 2)`. See open question 8.
+- REAL values have binary noise in sums (`0.1 + 0.2` → `0.30000000000000004`), as for other sources. Users
+  write `round(sum(x), 2)` for a fixed number of decimals. The grid shows at most 15 significant digits
+  (open question 8), so the noise of a sum is not visible there.
 
 ### 5.4 Operations
 
@@ -320,7 +321,7 @@ These images come from the design discussion (2026-12-06). They show the intent,
 | 2 | `bytea` | **Decided (M8-0)**: TEXT with hex (`\x…`), from `bytea_output = hex`. |
 | 3 | Time zone of `timestamptz` text | **Decided (M8-0)**: the session `TimeZone` is the time zone of the PC; a connection setting can change it (for example, to `UTC`). The text has the offset. In time zones with DST, text order is wrong for one hour around the change (section 5.3). On Windows, M8-2 maps the Windows time zone ID to an IANA name. |
 | 4 | Very large extracts (tens of millions of rows) | **Measured (M8-0)**: 10 million rows in 16.8 s at 85 MiB peak memory (section 5.2). The file is about 1 GB. Progress shows the number of rows. |
-| 5 | Cache of the remote schema for the tree and for completion | Load on expand. "Refresh schema" in the context menu. |
+| 5 | Cache of the remote schema for the tree and for completion | **Decided (2026-12-06)**: Armarium reads the schemas and tables of a connection when the user expands it in the tree. "Refresh schema" in the context menu of the connection reads them again. The cache is in memory only; it is not saved. |
 | 6 | PostgreSQL client crate (`postgres` / `tokio-postgres`, TLS library) | **Decided (M8-0)**: `postgres` (synchronous), `tokio-postgres-rustls`, rustls with the `ring` provider (builds without cmake or NASM). rustls marks `ring` as deprecated (no post-quantum key exchange): check `aws-lc-rs` on the Windows CI in M8-2. Text format through `DECLARE CURSOR` and `FETCH` (section 3.3). |
 | 7 | How local SQL reads an extract: copy into the session database, or `ATTACH` the extract file | **Decided (2026-12-06)**: read-only `ATTACH` (section 5.2). M8-0, 10 million rows: copy 8.7 s and double disk use; `ATTACH` 0.1 ms with the same query speed. The sandbox changes are in the amendment of 2026-12-06 of [ADR-0009](../adrs/0009-sql-sandbox.md). |
-| 8 | Grid display of REAL values (`0.30000000000000004`) | Open. This is not only for extracts. A display with at most 15 significant digits would hide the noise. Decide separately from M8. |
+| 8 | Grid display of REAL values (`0.30000000000000004`) | **Decided (2026-12-06)**: the grid shows at most 15 significant digits (`0.3`). The cell editor, copy, export, and MCP keep the full text. This applies to all sources, not only extracts ([03. UI](03-ui.md), section 3.2; implemented on the branch `feat/real-display`). The shortest exact text (Ryu, Dragonbox) does not help: it is `0.30000000000000004` too. |

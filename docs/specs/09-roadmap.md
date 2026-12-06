@@ -169,7 +169,7 @@ For the behavior, see [11. Workbooks](11-workbooks.md).
 | Q4 | Do we allow temporary views (`CREATE TEMP VIEW`) for work in a query tab? | **Decided for now**: no (ADR-0009). |
 | Q5 | Check the license notices (SQLite: public domain; calamine, umya-spreadsheet, ts-rs: MIT; license of the selected grid) and generate a NOTICE file. | M0 |
 | Q6 | Method of code signing | **Decided for now**: no signing. Distribute an unsigned MSI and `cargo install` (ADR-0016). |
-| Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | **Decided (2026-12-06)**: accepted after the spike M8-0. Still open: document 10, questions 5 and 8; document 11, questions 2 to 4. |
+| Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | **Decided (2026-12-06)**: accepted after the spike M8-0. All open questions of documents 10 and 11 were decided on 2026-12-06. |
 
 ## 5. Implementation status (2026-10-11)
 
