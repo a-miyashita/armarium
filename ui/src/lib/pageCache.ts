@@ -11,6 +11,8 @@ export interface Page {
   /** data[column][row] */
   data: (string | null)[][];
   notes: Map<string, { kind: string; text: string }>;
+  /** Grid texts of REAL cells with 15 significant digits ("row:col" → text). `data` keeps the full text. */
+  display?: Map<string, string>;
 }
 
 export type Fetcher = (offset: number, limit: number) => Promise<Page>;

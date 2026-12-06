@@ -16,6 +16,21 @@ pub fn real_to_text(f: f64) -> String {
     }
 }
 
+/// The grid text of a REAL value: the value rounded to 15 significant digits.
+///
+/// Returns `None` when the rounding does not change the value (then the grid shows the full
+/// text). Example: `0.1 + 0.2` (`0.30000000000000004`) → `Some("0.3")`. A double keeps 15
+/// decimal digits exactly, so a value that came from a decimal with at most 15 digits shows
+/// that decimal. Only the display changes: edit, copy, export, and MCP use the full text.
+pub fn real_display(f: f64) -> Option<String> {
+    if !f.is_finite() {
+        return None;
+    }
+    let rounded: f64 = format!("{f:.14e}").parse().ok()?;
+    // Near f64::MAX the rounding can go up to infinity: keep the full text then.
+    (rounded.is_finite() && rounded != f).then(|| real_to_text(rounded))
+}
+
 /// Converts the text that the user entered to a value of the logical type.
 ///
 /// An empty input is NULL. The conversion accepts some common forms that are not
@@ -194,6 +209,32 @@ pub fn parse_datetime(s: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn real_display_rounds_to_15_digits() {
+        use super::real_display;
+        assert_eq!(real_display(0.1 + 0.2).as_deref(), Some("0.3"));
+        assert_eq!(
+            real_display(1.0 / 3.0).as_deref(),
+            Some("0.333333333333333")
+        );
+        assert_eq!(real_display(0.1 * 3.0).as_deref(), Some("0.3"));
+        assert_eq!(real_display(1.1 * 1.1).as_deref(), Some("1.21"));
+        // Cancellation is a real error of the value, not noise of the text. It stays visible.
+        assert_eq!(
+            real_display(100.0 - 99.9).as_deref(),
+            Some("0.0999999999999943")
+        );
+        // Values with at most 15 significant digits do not change.
+        assert_eq!(real_display(0.1), None);
+        assert_eq!(real_display(1234.56), None);
+        assert_eq!(real_display(49995018256.44), None);
+        assert_eq!(real_display(3.0), None);
+        assert_eq!(real_display(1e21), None);
+        assert_eq!(real_display(-0.000001), None);
+        assert_eq!(real_display(f64::INFINITY), None);
+        assert_eq!(real_display(f64::MAX), None);
+    }
+
     use super::*;
 
     #[test]

@@ -27,6 +27,32 @@ pub fn display_expr(col: &str, ty: LogicalType) -> String {
     }
 }
 
+/// The value of a column when it is a REAL, else NULL. The grid uses it for [`real_display`].
+fn real_expr(col: &str) -> String {
+    let c = quote_ident(col);
+    format!("CASE WHEN typeof(t.{c}) = 'real' THEN t.{c} END")
+}
+
+/// Reads the REAL value at `idx` and adds a grid text when 15 significant digits change it.
+fn push_display(
+    r: &rusqlite::Row<'_>,
+    idx: usize,
+    row: usize,
+    col: usize,
+    display: &mut Vec<CellDisplay>,
+) -> rusqlite::Result<()> {
+    if let Some(f) = r.get::<_, Option<f64>>(idx)? {
+        if let Some(text) = crate::format::real_display(f) {
+            display.push(CellDisplay {
+                row: row as u32,
+                col: col as u32,
+                text,
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn fetch_table_page(
     conn: &Connection,
     meta: &FetchMeta,
@@ -35,12 +61,13 @@ pub fn fetch_table_page(
     limit: u32,
 ) -> Result<RowPage> {
     let t = quote_ident(&meta.sql_name);
-    let cols: Vec<String> = meta
+    let mut cols: Vec<String> = meta
         .columns
         .iter()
         .map(|c| display_expr(&c.sql_name, c.logical_type))
         .collect();
     let ncols = cols.len();
+    cols.extend(meta.columns.iter().map(|c| real_expr(&c.sql_name)));
     let select_cols = if cols.is_empty() {
         "NULL".to_string()
     } else {
@@ -71,6 +98,7 @@ pub fn fetch_table_page(
     let mut rids = Vec::new();
     let mut row_numbers = Vec::new();
     let mut data: Vec<Vec<Option<String>>> = vec![Vec::new(); ncols];
+    let mut display = Vec::new();
     while let Some(r) = rows.next()? {
         let rid: i64 = r.get(0)?;
         rids.push(rid);
@@ -81,6 +109,7 @@ pub fn fetch_table_page(
         });
         for (c, col) in data.iter_mut().enumerate() {
             col.push(r.get(c + 2)?);
+            push_display(r, 2 + ncols + c, rids.len() - 1, c, &mut display)?;
         }
     }
     let mut notes = Vec::new();
@@ -105,6 +134,7 @@ pub fn fetch_table_page(
         row_numbers,
         data,
         notes,
+        display,
     })
 }
 
@@ -118,9 +148,11 @@ pub fn fetch_result_page(
     let ViewMeta::Result { columns, total } = meta else {
         return Err(CoreError::InvalidArgument("not a query result".into()));
     };
-    let cols: Vec<String> = (0..columns.len())
+    let ncols = columns.len();
+    let mut cols: Vec<String> = (0..ncols)
         .map(|i| display_expr(&format!("c{i}"), columns[i].logical_type))
         .collect();
+    cols.extend((0..ncols).map(|i| real_expr(&format!("c{i}"))));
     let select_cols = if cols.is_empty() {
         "NULL".to_string()
     } else {
@@ -132,12 +164,14 @@ pub fn fetch_result_page(
     );
     let mut st = conn.prepare_cached(&sql)?;
     let mut rows = st.query(rusqlite::params![limit as i64, offset as i64])?;
-    let mut data: Vec<Vec<Option<String>>> = vec![Vec::new(); columns.len()];
+    let mut data: Vec<Vec<Option<String>>> = vec![Vec::new(); ncols];
     let mut row_numbers = Vec::new();
+    let mut display = Vec::new();
     while let Some(r) = rows.next()? {
         row_numbers.push(offset + row_numbers.len() as u64 + 1);
         for (c, col) in data.iter_mut().enumerate() {
             col.push(r.get(c)?);
+            push_display(r, ncols + c, row_numbers.len() - 1, c, &mut display)?;
         }
     }
     Ok(RowPage {
@@ -147,6 +181,7 @@ pub fn fetch_result_page(
         row_numbers,
         data,
         notes: Vec::new(),
+        display,
     })
 }
 
