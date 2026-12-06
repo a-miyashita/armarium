@@ -1,0 +1,195 @@
+//! Finds a top-level `LIMIT` or `FETCH FIRST` (spec 10, section 6), and plans the row limit.
+
+use sqlparser::ast::{Expr, LimitClause, Query, SetExpr, Statement, Value};
+use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::parser::Parser;
+
+#[derive(Debug, PartialEq)]
+pub enum TopLimit {
+    /// No top-level limit (also `LIMIT ALL`).
+    None,
+    /// `LIMIT n` or `FETCH FIRST n ROWS`.
+    Rows(u64),
+    /// A limit that is not a number literal (`LIMIT $1`, `LIMIT 10 * 2`, `FETCH … PERCENT`).
+    NotLiteral,
+    /// Not one statement that sqlparser understands, or not a query.
+    Unknown(String),
+}
+
+pub fn top_level_limit(sql: &str) -> TopLimit {
+    let stmts = match Parser::parse_sql(&PostgreSqlDialect {}, sql) {
+        Ok(s) => s,
+        Err(e) => return TopLimit::Unknown(e.to_string()),
+    };
+    match stmts.as_slice() {
+        [Statement::Query(q)] => query_limit(q),
+        [_] => TopLimit::Unknown("not a query".into()),
+        _ => TopLimit::Unknown(format!("{} statements", stmts.len())),
+    }
+}
+
+fn query_limit(q: &Query) -> TopLimit {
+    let own = match (&q.limit_clause, &q.fetch) {
+        (Some(LimitClause::LimitOffset { limit: Some(e), .. }), _) => Some(literal(e)),
+        (Some(LimitClause::OffsetCommaLimit { limit, .. }), _) => Some(literal(limit)),
+        (_, Some(f)) if f.percent => Some(TopLimit::NotLiteral),
+        (_, Some(f)) => Some(f.quantity.as_ref().map(literal).unwrap_or(TopLimit::Rows(1))),
+        _ => None,
+    };
+    let inner = match q.body.as_ref() {
+        // `(SELECT … LIMIT 5)`: the parenthesized query is the whole result.
+        SetExpr::Query(inner) => Some(query_limit(inner)),
+        _ => None,
+    };
+    match (own, inner) {
+        (Some(TopLimit::Rows(a)), Some(TopLimit::Rows(b))) => TopLimit::Rows(a.min(b)),
+        (Some(x), _) => x,
+        (None, Some(x)) => x,
+        (None, None) => TopLimit::None,
+    }
+}
+
+fn literal(e: &Expr) -> TopLimit {
+    match e {
+        Expr::Value(v) => match &v.value {
+            Value::Number(n, _) => n.parse().map(TopLimit::Rows).unwrap_or(TopLimit::NotLiteral),
+            Value::Null => TopLimit::None, // `LIMIT NULL` is `LIMIT ALL`
+            _ => TopLimit::NotLiteral,
+        },
+        Expr::Nested(inner) => literal(inner),
+        _ => TopLimit::NotLiteral,
+    }
+}
+
+/// How many rows to read, and how to decide "truncated".
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Plan {
+    /// Keep at most this many rows. `None`: all rows.
+    pub keep: Option<u64>,
+    /// The SQL has its own limit: the server stops, and `rows == keep` means "truncated".
+    /// Otherwise Armarium reads `keep + 1` rows, and a row after `keep` means "truncated".
+    pub sql_limit: bool,
+}
+
+/// `default`: the limit of the console or the cell (`None`: no limit).
+pub fn plan(sql: &str, default: Option<u64>) -> (Plan, TopLimit) {
+    let t = top_level_limit(sql);
+    let p = match t {
+        TopLimit::Rows(n) => Plan { keep: Some(n), sql_limit: true },
+        // Not known: the default limit protects the client. A larger `LIMIT $1` is cut at the default.
+        _ => Plan { keep: default, sql_limit: false },
+    };
+    (p, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TopLimit::*;
+
+    #[test]
+    fn detects_top_level_limits() {
+        assert_eq!(top_level_limit("SELECT * FROM t"), None);
+        assert_eq!(top_level_limit("SELECT * FROM t LIMIT 50"), Rows(50));
+        assert_eq!(top_level_limit("SELECT * FROM t LIMIT 50 OFFSET 10"), Rows(50));
+        assert_eq!(top_level_limit("SELECT * FROM t OFFSET 10 LIMIT 50;"), Rows(50));
+        assert_eq!(top_level_limit("SELECT * FROM t LIMIT ALL"), None);
+        assert_eq!(top_level_limit("SELECT * FROM t FETCH FIRST 7 ROWS ONLY"), Rows(7));
+        assert_eq!(top_level_limit("SELECT * FROM t FETCH NEXT ROW ONLY"), Rows(1));
+        assert_eq!(top_level_limit("SELECT * FROM t ORDER BY a FETCH FIRST 3 ROWS WITH TIES"), Rows(3));
+        assert_eq!(top_level_limit("SELECT * FROM t LIMIT $1"), NotLiteral);
+        assert_eq!(top_level_limit("SELECT * FROM t LIMIT 10 * 2"), NotLiteral);
+        assert_eq!(top_level_limit("(SELECT * FROM t LIMIT 5)"), Rows(5));
+    }
+
+    #[test]
+    fn ignores_inner_limits() {
+        assert_eq!(top_level_limit("SELECT * FROM (SELECT * FROM t LIMIT 5) s"), None);
+        assert_eq!(top_level_limit("WITH x AS (SELECT * FROM t LIMIT 5) SELECT * FROM x"), None);
+        assert_eq!(top_level_limit("SELECT a FROM t WHERE a IN (SELECT a FROM u LIMIT 1)"), None);
+        assert_eq!(
+            top_level_limit("SELECT * FROM t UNION ALL (SELECT * FROM u LIMIT 5)"),
+            None
+        );
+        assert_eq!(
+            top_level_limit("SELECT * FROM t UNION ALL SELECT * FROM u LIMIT 5"),
+            Rows(5)
+        );
+        assert_eq!(
+            top_level_limit("WITH x AS (SELECT 1) SELECT * FROM x LIMIT 9"),
+            Rows(9)
+        );
+    }
+
+    #[test]
+    fn postgres_syntax() {
+        assert_eq!(top_level_limit("SELECT ordered_at::date, $1::int FROM t LIMIT 10"), Rows(10));
+        assert_eq!(top_level_limit("SELECT DISTINCT ON (a) a, b FROM t ORDER BY a, b DESC LIMIT 3"), Rows(3));
+        assert_eq!(top_level_limit("SELECT x FROM t, LATERAL (SELECT 1) l LIMIT 4"), Rows(4));
+        assert_eq!(top_level_limit("SELECT j->>'a', j #> '{a,b}' FROM t LIMIT 2"), Rows(2));
+        assert_eq!(top_level_limit("SELECT * FROM t WHERE r @> '[1,2)'::int4range LIMIT 2"), Rows(2));
+        // sqlparser 0.64 does not parse `TABLE t`. The default limit then applies (safe).
+        assert!(matches!(top_level_limit("TABLE t LIMIT 3"), Unknown(_)));
+    }
+
+    /// Prints which PostgreSQL forms sqlparser parses. Run with `--nocapture`.
+    #[test]
+    fn probe_postgres_forms() {
+        let forms = [
+            "SELECT * FROM t WHERE a = ANY($1) LIMIT 1",
+            "SELECT x, n FROM generate_series(1,3) WITH ORDINALITY AS g(x, n) LIMIT 1",
+            "SELECT * FROM t TABLESAMPLE SYSTEM (1) LIMIT 1",
+            "SELECT a, count(*) FROM t GROUP BY ROLLUP (a) LIMIT 1",
+            "SELECT a, count(*) FROM t GROUP BY GROUPING SETS ((a), ()) LIMIT 1",
+            "SELECT 'x' COLLATE \"C\" LIMIT 1",
+            "SELECT sum(a) OVER w FROM t WINDOW w AS (PARTITION BY b) LIMIT 1",
+            "SELECT ARRAY(SELECT 1) LIMIT 1",
+            "SELECT (j->'a')::int, j->>'b', j #>> '{a,b}', j @> '{}'::jsonb, j ? 'k' FROM t LIMIT 1",
+            "SELECT * FROM ONLY t LIMIT 1",
+            "SELECT ts AT TIME ZONE 'UTC' FROM t LIMIT 1",
+            "SELECT INTERVAL '1 day', now() - interval '3 hours' LIMIT 1",
+            "SELECT ROW(1, 2), (1, 2) LIMIT 1",
+            "SELECT * FROM t FOR SHARE LIMIT 1",
+            "SELECT count(*) FILTER (WHERE a > 1) FROM t LIMIT 1",
+            "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a) FROM t LIMIT 1",
+            "SELECT DISTINCT ON (a) * FROM t ORDER BY a, b LIMIT 1",
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT * FROM r LIMIT 1",
+            "WITH m AS MATERIALIZED (SELECT 1) SELECT * FROM m LIMIT 1",
+            "SELECT a ILIKE 'x%', a ~* '^x', a SIMILAR TO 'x' FROM t LIMIT 1",
+            "SELECT * FROM t1 NATURAL FULL JOIN t2 LIMIT 1",
+            "SELECT EXTRACT(epoch FROM ts), date_trunc('month', ts) FROM t LIMIT 1",
+            "SELECT * FROM jsonb_to_recordset('[]') AS x(a int, b text) LIMIT 1",
+            "SELECT a::numeric(10, 2), b::timestamptz(3), c::text[] FROM t LIMIT 1",
+            "SELECT $q$it's$q$ LIMIT 1",
+            "SELECT E'a\\nb', U&'d\\0061t' LIMIT 1",
+            "SELECT a IS DISTINCT FROM b, a BETWEEN SYMMETRIC 1 AND 2 FROM t LIMIT 1",
+            "SELECT * FROM t WHERE (a, b) IN (SELECT 1, 2) LIMIT 1",
+            "SELECT * FROM t1 JOIN LATERAL (SELECT * FROM t2 WHERE t2.id = t1.id LIMIT 1) x ON true LIMIT 1",
+            "SELECT xmlelement(name foo) LIMIT 1",
+            "VALUES (1), (2) LIMIT 1",
+            "SELECT * FROM t OFFSET 5 ROWS FETCH FIRST 1 ROW ONLY",
+            "SELECT 1 LIMIT 1 -- trailing comment",
+            "/* leading */ SELECT 1 LIMIT 1;",
+        ];
+        let mut failed = 0;
+        for f in forms {
+            let r = top_level_limit(f);
+            let ok = r == Rows(1);
+            if !ok {
+                failed += 1;
+            }
+            println!("{} {f}\n      → {r:?}", if ok { "ok  " } else { "MISS" });
+        }
+        println!("{failed} of {} forms not detected", forms.len());
+    }
+
+    #[test]
+    fn unknown_input() {
+        assert!(matches!(top_level_limit("SELECT 1; SELECT 2"), Unknown(_)));
+        assert!(matches!(top_level_limit("DELETE FROM t"), Unknown(_)));
+        let (p, _) = plan("SELECT * FROM t LIMIT $1", Some(1000));
+        assert_eq!(p, Plan { keep: Some(1000), sql_limit: false });
+        let (p, _) = plan("SELECT * FROM t LIMIT 5000", Some(1000));
+        assert_eq!(p, Plan { keep: Some(5000), sql_limit: true });
+    }
+}

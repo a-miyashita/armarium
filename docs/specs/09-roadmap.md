@@ -127,11 +127,11 @@ For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-ex
 
 | ID | Task | Depends on |
 |---|---|---|
-| M8-0 | **Spike**: PostgreSQL client crate and TLS. Read 10 million rows with a cursor into an SQLite file in batches. Measure time and memory. Cancel a running query. | - |
+| M8-0 | **Spike** (done 2026-12-06, [results](../../spikes/m8-0-postgres/README.md)): PostgreSQL client crate and TLS. Read 10 million rows with a cursor into an SQLite file in batches. Measure time and memory. Cancel a running query. Type mapping, `LIMIT` detection, `:name` → `$n`, workbook results under the authorizer. | - |
 | M8-1 | `workspace`: `connections` list and `kind: "extract"` sources (optional fields, version stays 1). Passwords in the Windows Credential Manager (`keyring`). | M1-2 |
-| M8-2 | `remote`: A trait for a remote type (connect, list schemas and tables, query with a cursor, cancel, type mapping). PostgreSQL implementation with read-only sessions. | M8-0 |
+| M8-2 | `remote`: A trait for a remote type (connect, list schemas and tables, query with a cursor, cancel, type mapping). PostgreSQL implementation (`postgres` + rustls) with read-only sessions: startup options, `BEGIN READ ONLY` + `DECLARE CURSOR` + `FETCH` in text format. Windows time zone ID → IANA name. Check the rustls crypto provider on the Windows CI. | M8-0 |
 | M8-3 | `remote`: Find a top-level `LIMIT` / `FETCH FIRST`. Apply the row limits and detect truncation. | M8-2 |
-| M8-4 | `engine`: Extract files (data and metadata), atomic replacement, load into the session database, read-only enforcement for grid edits and DML. | M8-2, M1-6 |
+| M8-4 | `engine`: Extract files (data and metadata), writer thread with a bounded channel, atomic replacement, make extracts readable in the session database (copy or `ATTACH`: spec 10, open question 7), read-only enforcement for grid edits and DML. `Sandbox`: a read-only set (an amendment of ADR-0009). | M8-2, M1-6 |
 | M8-5 | `engine`: Refresh, Duplicate as scratch, delete, rename. Names in the shared namespace. | M8-4, M7-2 |
 | M8-6 | Tauri commands and `ui/src/api.ts` for connections, remote schema, remote run, and extracts. | M8-4 |
 | M8-7 | UI: tree groups (LOCAL, WORKBOOKS, REMOTE), connection dialog, console tabs bound to a data source, remote console (Extract to, Row limit, preview), extract table tab with provenance, truncated marks, peek on double-click. Texts in English and Japanese. | M8-6 |
@@ -146,7 +146,7 @@ For the behavior, see [11. Workbooks](11-workbooks.md).
 |---|---|---|
 | M9-1 | `workbook`: Parse and write the `.armsql` format. Keep comments and blank lines. | - |
 | M9-2 | `workbook`: Parameters and binding (`:name` for SQLite, `$n` for PostgreSQL, skip literals, comments, and `::`). | M9-1, M8-2 |
-| M9-3 | `workbook`: Run all, run one cell, stop, stale state, workbook results for local cells. | M9-2, M8-4 |
+| M9-3 | `workbook`: Run all, run one cell, stop, stale state, workbook results for local cells (temporary views while a cell of the workbook runs; `Sandbox` reads through those views only). | M9-2, M8-4 |
 | M9-4 | `workbook`: Output cells (CSV, TSV, XLSX, `{:name}` in paths, atomic replacement). | M9-3, M3-7 |
 | M9-5 | `workspace`: `workbooks` list, file monitoring and reload, extract ownership. | M9-1, M8-1 |
 | M9-6 | UI: workbook tab (parameter bar, cells, progress), "Add to workbook…" dialog with literal-to-parameter matching, "Edit as text". | M9-3, M8-7 |
@@ -169,7 +169,7 @@ For the behavior, see [11. Workbooks](11-workbooks.md).
 | Q4 | Do we allow temporary views (`CREATE TEMP VIEW`) for work in a query tab? | **Decided for now**: no (ADR-0009). |
 | Q5 | Check the license notices (SQLite: public domain; calamine, umya-spreadsheet, ts-rs: MIT; license of the selected grid) and generate a NOTICE file. | M0 |
 | Q6 | Method of code signing | **Decided for now**: no signing. Distribute an unsigned MSI and `cargo install` (ADR-0016). |
-| Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | Before M8 starts. The open questions in documents 10 and 11 are decided in M8-0 and during M8 and M9. |
+| Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | Before M8-1 starts. M8-0 is done: it decided open questions 1, 2, 3, 4, and 6 of document 10 and question 1 of document 11. Still open: document 10, questions 5, 7, and 8; document 11, questions 2 to 4. |
 
 ## 5. Implementation status (2026-10-11)
 

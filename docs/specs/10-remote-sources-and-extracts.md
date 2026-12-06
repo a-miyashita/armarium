@@ -17,6 +17,11 @@ When ADR-0017 is accepted, these documents change:
 - [03. UI](03-ui.md): the tree, the tabs, and the SQL editor change as in section 7 of this document.
 - [07. SQL](07-sql.md), section 4.1: a local SELECT keeps at most 1,000,000 rows in its result (section 6).
 - [04. Workspace](04-workspace.md), section 5.1: the new fields of section 3.2 and 5.2.
+- [ADR-0009](../adrs/0009-sql-sandbox.md): an "Amendments" entry for the read-only set and the reads through
+  workbook views (section 9, and [ADR-0018](../adrs/0018-workbooks.md), section 5).
+
+The spike M8-0 checked the open points of this document. See
+[`spikes/m8-0-postgres`](../../spikes/m8-0-postgres/README.md) for the code and the measurements.
 
 ## 2. Terms
 
@@ -40,6 +45,8 @@ When ADR-0017 is accepted, these documents change:
 | Type | `postgres` (first version) |
 | Host, port, database, user | Port default: 5432 |
 | TLS mode | `disable`, `prefer`, `require`, `verify-full` (default: `prefer`) |
+| CA file | Optional. A PEM file with more trusted CA certificates, for `verify-full` with a private CA. |
+| Time zone | The session `TimeZone` (default: the time zone of the PC). For example, `UTC`. |
 | Default row limit | For consoles of this connection (default: 1,000; section 6) |
 
 - "+ Connection" on the toolbar opens the connection dialog. It has "Test connection".
@@ -63,6 +70,8 @@ When ADR-0017 is accepted, these documents change:
       "database": "shop",
       "user": "readonly",
       "tlsMode": "require",
+      "caFile": null,
+      "timeZone": null,
       "rowLimit": 1000
     }
   ]
@@ -71,12 +80,31 @@ When ADR-0017 is accepted, these documents change:
 
 ### 3.3 Session
 
-- Armarium opens each remote session as read-only (`SET default_transaction_read_only = on`) and sets
-  `application_name = 'Armarium'`.
-- A statement that tries to write fails on the server. Armarium shows the server error.
+- Client: the `postgres` crate with rustls (`tokio-postgres-rustls`). TLS modes as in libpq: `prefer` and
+  `require` do not check the certificate; `verify-full` checks the chain and the host name. A connection can
+  name an extra CA file (PEM) for a private CA.
+- Armarium opens each remote session with these startup options:
+
+  | Option | Value | Why |
+  |---|---|---|
+  | `default_transaction_read_only` | `on` | Read-only from the first statement |
+  | `application_name` | `Armarium` | The server administrator can see the client |
+  | `DateStyle` | `ISO` | Same date text on every server |
+  | `IntervalStyle` | `postgres` | Same interval text on every server |
+  | `bytea_output` | `hex` | `\x…` text |
+  | `extra_float_digits` | `1` | Shortest exact text of float values |
+  | `TimeZone` | The time zone of the PC (IANA name), or the connection setting | Text of `timestamptz` (section 5.3) |
+
+- Armarium runs user SQL only as a query: `BEGIN READ ONLY`, then `DECLARE __arm_cursor NO SCROLL CURSOR FOR
+  <sql>`, then `FETCH FORWARD 10000` until the end or the limit, then `ROLLBACK`. It never runs user SQL
+  directly in the session, because direct SQL could run `SET default_transaction_read_only = off`.
+- A statement that tries to write fails on the server (`cannot execute … in a read-only transaction`), or
+  the cursor refuses it (a statement that is not a query, a data-modifying `WITH`). Armarium shows the
+  server error.
 - Armarium keeps one session for each connection while a console or a workbook uses it, and closes it after
   some idle time.
-- Cancel sends a cancel request to the server (PostgreSQL: `CancelRequest`).
+- Cancel does two things: it sends a cancel request to the server (PostgreSQL: `CancelRequest`), and it
+  stops the fetch loop before the next batch. The old extract stays (section 5.2).
 
 ## 4. Consoles
 
@@ -97,6 +125,10 @@ When ADR-0017 is accepted, these documents change:
   the first rows, "Open as table", and "Use in Local console" (inserts the name at the cursor of the last
   Local console).
 - The console cannot run DML on the remote database (section 3.3).
+- The console runs only queries (`SELECT`, `VALUES`, `WITH … SELECT`). `EXPLAIN`, `SHOW`, and other
+  statements are not available in the first version.
+- If the result is truncated and the SQL has `ORDER BY` but no `LIMIT`, the console shows a hint: "Add
+  LIMIT to the SQL. The server sorts all rows before it sends the first row."
 - "Add to workbook…" moves the query into a workbook ([11. Workbooks](11-workbooks.md), section 6).
 
 ### 4.2 Local console
@@ -120,30 +152,45 @@ When ADR-0017 is accepted, these documents change:
 - The file has the data table and a metadata table (provenance and the original type of each column).
 - Armarium writes a new file and replaces the old file atomically. If the fetch fails or the user cancels it,
   the old extract stays.
+- The fetch thread sends batches of 10,000 rows through a bounded channel to a writer thread. The writer
+  inserts them into the new file in one transaction, with `journal_mode = OFF` (nobody reads the file before
+  the rename). The memory does not grow with the number of rows (M8-0: 85 MiB peak for 10 million rows).
+- The status bar shows the progress: the number of rows so far.
 - The workspace lists an extract as a source with `"kind": "extract"`, its path, its SQL name, and its owner
   (a console, or a workbook path). The provenance is in the extract file.
-- When local SQL uses an extract, Armarium loads it into the session database, as it does for a file.
+- When local SQL uses an extract, Armarium makes it readable in the session database. Copy or `ATTACH` is
+  open question 7.
 
 ### 5.3 Types
 
 Armarium maps the PostgreSQL type of each column to an SQLite storage class and a logical type. It keeps the
-original type name in the metadata, and the table tab shows it in the column header.
+original type name in the metadata, and the table tab shows it in the column header. The input is the
+PostgreSQL text output of each value, with the session options of section 3.3.
 
-| PostgreSQL | Stored as | Logical type |
-|---|---|---|
-| `boolean` | INTEGER (0, 1) | Boolean |
-| `smallint`, `integer`, `bigint` | INTEGER | Integer |
-| `real`, `double precision` | REAL | Real |
-| `numeric` | See open question 1 | Real or Text |
-| `text`, `varchar`, `char`, `uuid`, enum types | TEXT | Text |
-| `date` | TEXT (`YYYY-MM-DD`) | Date |
-| `timestamp` | TEXT (ISO 8601) | DateTime |
-| `timestamptz` | TEXT (ISO 8601 with offset) | DateTime |
-| `json`, `jsonb` | TEXT (JSON) | Text |
-| Arrays | TEXT (JSON array) | Text |
-| Other types | TEXT (the PostgreSQL text output) | Text |
+| PostgreSQL | Stored as | Logical type | Example |
+|---|---|---|---|
+| `boolean` | INTEGER (0, 1) | Boolean | `1` |
+| `smallint`, `integer`, `bigint` | INTEGER | Integer | `42` |
+| `real`, `double precision` | REAL. `NaN` → TEXT `NaN` (SQLite stores a NaN REAL as NULL). | Real | `0.5`, `Inf` |
+| `numeric` | Each value: no decimal point and fits in 64 bits → INTEGER; a decimal point and at most 15 significant digits → REAL; else TEXT with the exact digits (also `NaN`). | Real | `42`, `1234.5`, `12345678901234567890123.456789` |
+| `text`, `varchar`, `char`, `uuid`, enum types | TEXT | Text | `happy` |
+| `date` | TEXT (`YYYY-MM-DD`) | Date | `2026-12-31`, `infinity` |
+| `timestamp` | TEXT (`YYYY-MM-DD HH:MM:SS[.ffffff]`) | DateTime | `2026-01-02 03:04:05` |
+| `timestamptz` | TEXT with the offset of the session time zone (`+HH:MM`) | DateTime | `2026-03-08 18:30:00.123456+09:00` |
+| `json`, `jsonb` | TEXT (JSON, as the server writes it; `jsonb` is normalized) | Text | `{"a": [1, 2], "b": 1}` |
+| Arrays | TEXT (JSON array). Numbers and booleans of the elements stay JSON numbers and booleans. Bounds other than 1 are lost. | Text | `[["a","b\"q"],["c,d",null]]` |
+| `bytea` | TEXT (`\x` and hex) | Text | `\xdeadbeef` |
+| Other types (`interval`, `inet`, `time`, `money`, …) | TEXT (the PostgreSQL text output) | Text | `1 day 02:03:04` |
 
 - NULL stays NULL.
+- The date and time text uses a space between the date and the time, as the other sources of Armarium do.
+  SQLite date functions read it, with the offset (`datetime('2026-03-08 18:30:00+09:00')` →
+  `2026-03-08 09:30:00`).
+- In a time zone with daylight saving time, the text order of `timestamptz` values is wrong for one hour
+  around the change (`01:30-07:00` is before `01:00-08:00`). Compare with `unixepoch(x)` in such a case. The
+  connection can set `TimeZone` to `UTC` to avoid it.
+- REAL values show binary noise in sums (`0.1 + 0.2` → `0.30000000000000004`), as for other sources. Users
+  write `round(sum(x), 2)`. See open question 8.
 
 ### 5.4 Operations
 
@@ -187,6 +234,15 @@ original type name in the metadata, and the table tab shows it in the column hea
   result is complete. It does not rewrite the SQL.
 - When the SQL has its own `LIMIT` and the result has exactly that many rows, the extract is also marked
   truncated, because more rows can exist.
+- Armarium finds the top-level limit with sqlparser-rs (PostgreSQL dialect):
+  - A limit in a subquery, a CTE, or a parenthesized branch of a set operation is not top-level.
+    `… UNION ALL … LIMIT 5` has a top-level limit. `(SELECT … LIMIT 5)` alone also has one.
+  - `LIMIT ALL` and `LIMIT NULL` mean no limit.
+  - A limit that is not a number (`LIMIT $1`, `LIMIT 10 * 2`, `FETCH … PERCENT`), or SQL that sqlparser cannot
+    parse: the default limit of the console or the cell applies. The result can be cut and marked
+    truncated, but never cut silently.
+- The limit protects the client, not the server. Without `LIMIT` in the SQL, an `ORDER BY` still sorts all
+  rows on the server (section 4.1, the hint).
 
 ## 7. UI
 
@@ -243,20 +299,28 @@ These images come from the design discussion (2026-12-06). They show the intent,
 
 ## 9. Security
 
-- Remote sessions are read-only (section 3.3). The default row limit protects the client and the server.
+- Remote sessions are read-only, and user SQL runs only through a cursor in a read-only transaction (section 3.3).
+  The default row limit protects the client.
+- A read-only transaction does not stop every side effect: functions such as `pg_cancel_backend()`,
+  `pg_notify()`, and `pg_advisory_lock()` still run. The connection dialog and the documentation recommend a
+  database role with only `SELECT` privileges.
 - Credentials are only in the Windows Credential Manager.
 - Logs contain the connection name and the SQL text only at the debug level. They never contain passwords or
   row data ([02. Architecture](02-architecture.md), section 8).
-- The local sandbox ([ADR-0009](../adrs/0009-sql-sandbox.md)) does not change. Remote SQL is checked by the
-  server and by the read-only session, not by the authorizer.
+- Remote SQL is checked by the server and by the read-only session, not by the authorizer.
+- The local sandbox ([ADR-0009](../adrs/0009-sql-sandbox.md)) gets a **read-only set**: tables that user SQL
+  can read but not write. Extracts are in it. (M8-0 showed that an extract in the working set of today
+  accepts DML.)
 
 ## 10. Open questions
 
-| # | Question | Proposal |
+| # | Question | Status |
 |---|---|---|
-| 1 | `numeric`: REAL loses digits after about 15 significant digits. TEXT keeps them, but SUM on TEXT is REAL anyway. | Integer `numeric` that fits in i64 → INTEGER; others → REAL; keep the text in the metadata only if a spike shows a need. |
-| 2 | `bytea` | TEXT with hex (`\x…`) in the first version. |
-| 3 | Time zone of `timestamptz` text | Set the session `TimeZone` to the time zone of the PC. A connection setting can change it. |
-| 4 | Very large extracts (tens of millions of rows) | Stream into the SQLite file in batches. Show progress and the number of rows. Measure in a spike. |
+| 1 | `numeric`: REAL loses digits after about 15 significant digits. | **Decided (M8-0)**: each value: no decimal point and fits in i64 → INTEGER; at most 15 significant digits → REAL; else TEXT with the exact digits (section 5.3). No loss. A `numeric(p,s)` column with p ≤ 15 is always REAL. |
+| 2 | `bytea` | **Decided (M8-0)**: TEXT with hex (`\x…`), from `bytea_output = hex`. |
+| 3 | Time zone of `timestamptz` text | **Decided (M8-0)**: the session `TimeZone` is the time zone of the PC; a connection setting can change it (for example, to `UTC`). The text has the offset. In time zones with DST, text order is wrong for one hour around the change (section 5.3). On Windows, M8-2 maps the Windows time zone ID to an IANA name. |
+| 4 | Very large extracts (tens of millions of rows) | **Measured (M8-0)**: 10 million rows in 16.8 s at 85 MiB peak memory (section 5.2). The file is about 1 GB. Progress shows the number of rows. |
 | 5 | Cache of the remote schema for the tree and for completion | Load on expand. "Refresh schema" in the context menu. |
-| 6 | PostgreSQL client crate (`postgres` / `tokio-postgres`, TLS library) | Decide in a spike (M8-0). |
+| 6 | PostgreSQL client crate (`postgres` / `tokio-postgres`, TLS library) | **Decided (M8-0)**: `postgres` (synchronous), `tokio-postgres-rustls`, rustls with the `ring` provider (builds without cmake or NASM). rustls marks `ring` as deprecated (no post-quantum key exchange): check `aws-lc-rs` on the Windows CI in M8-2. Text format through `DECLARE CURSOR` and `FETCH` (section 3.3). |
+| 7 | How local SQL reads an extract: copy into the session database, or `ATTACH` the extract file | Open (M8-4). M8-0, 10 million rows: copy 8.7 s and double disk use; `ATTACH` 0.1 ms, same query speed, and a read-only attach refuses writes by itself. `ATTACH` needs: a change of `SQLITE_LIMIT_ATTACHED` (0 today) for the internal SQL only, the authorizer to allow reads in the attached database, the table in the file to have the SQL name of the extract, and a build with `SQLITE_MAX_ATTACHED=125` (the default is 10). Proposal: `ATTACH`. |
+| 8 | Grid display of REAL values (`0.30000000000000004`) | Open. This is not only for extracts. A display with at most 15 significant digits would hide the noise. Decide separately from M8. |

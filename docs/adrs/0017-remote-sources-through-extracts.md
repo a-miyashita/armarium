@@ -58,14 +58,27 @@
 | Local | 1,000,000 rows in a result |
 
 - If the SQL has a top-level `LIMIT`, that value wins.
-- Armarium reads remote rows from a cursor and stops at the limit. It does not rewrite the SQL.
+- Armarium reads remote rows from a server cursor and stops at the limit. It reads one more row to know
+  whether the result is complete. It does not rewrite the SQL.
+- Armarium finds a top-level `LIMIT` with an SQL parser (sqlparser-rs, PostgreSQL dialect). If the parser
+  cannot read the SQL, or the limit is not a number (`LIMIT $1`), the default limit applies. Thus a result
+  can be cut and marked truncated, but never cut silently.
 - An extract that stopped at a limit is marked **truncated**. The tree, the table tab, and every local
   result that uses the extract show the mark. One click ("Extract all rows") runs the SQL again with no
   limit.
 
 ### 5. Connections are read-only
 
-- Armarium opens every remote session as read-only (for PostgreSQL, `default_transaction_read_only = on`).
+- Armarium opens every remote session as read-only (for PostgreSQL, the startup option
+  `default_transaction_read_only = on`).
+- Armarium runs user SQL **only** as a query in a read-only transaction, through a cursor (for PostgreSQL,
+  `BEGIN READ ONLY` and `DECLARE … CURSOR FOR <sql>`). A cursor accepts only a query, and the server refuses
+  data-modifying `WITH` clauses in it. This is necessary: in a plain session, user SQL can run
+  `SET default_transaction_read_only = off` (M8-0).
+- A read-only transaction does not stop every side effect (for example, `pg_cancel_backend()` and
+  `pg_advisory_lock()` still run). The documentation recommends a database role with only `SELECT`
+  privileges.
+- Statements that are not queries (`EXPLAIN`, `SHOW`) cannot run in a remote console in the first version.
 - DML on a remote database is not in the first version. Later, a connection can get an explicit "Allow
   writes" setting, with a confirmation for each statement. We will write a separate ADR for it.
 
@@ -81,8 +94,25 @@
 - The first remote type is PostgreSQL. The core defines a small trait for a remote type (connect, list
   schemas and tables, run a query with a cursor, cancel, map types). BigQuery and others come later as
   other implementations.
-- The client library is a decision for a spike (candidates: `postgres` / `tokio-postgres` with rustls).
-  The core API stays synchronous ([ADR-0004](0004-cargo-workspace-layout.md)).
+- The client library is the `postgres` crate (the synchronous wrapper of `tokio-postgres`). It runs its own
+  small runtime inside the client, so the core API stays synchronous
+  ([ADR-0004](0004-cargo-workspace-layout.md)). TLS uses rustls through `tokio-postgres-rustls`.
+- Armarium reads rows in the **text format** (`DECLARE CURSOR` and `FETCH 10000` with the simple
+  protocol). The server formats every type, so Armarium needs no binary decoder for each type and no time
+  zone database. The spike measured it as fast as the binary format.
+
+### 8. Results of the spike (M8-0)
+
+The spike is in [`spikes/m8-0-postgres`](../../spikes/m8-0-postgres/README.md). Main numbers (PostgreSQL 17 on
+the same machine, TLS on):
+
+| Measurement | Result |
+|---|---|
+| 10 million rows, 8 columns, into an SQLite file | 16.8 s (596,000 rows/s), peak memory 85 MiB, file 1.06 GB |
+| The same in the binary format | 19.3 s (519,000 rows/s), peak memory 85 MiB |
+| Cancel while the server sorts | Ended 30 ms after the cancel request. The old extract stayed. |
+| Console limit 1,000 on a scan | 0.06 s, marked truncated |
+| sqlparser on 34 PostgreSQL query forms | 32 parsed. Not parsed: `BETWEEN SYMMETRIC` and `xmlelement(name …)`. `TABLE t` is also not parsed. In these cases the default limit applies. |
 
 ## Alternatives considered
 
@@ -92,6 +122,8 @@
 | Federated SQL: one statement over remote and local tables, with extracts as a hidden cache | Fewest steps for the user. But it is hard to see which filters go to the remote server, a small change can fetch millions of rows, and two dialects mix in one text. It is also a large implementation. |
 | Working copies of remote tables (the edit model of ADR-0006) | Remote tables can be too large to copy. A save would need a different design (transactions and conflicts on the server). |
 | Store extracts as CSV, like scratch sources | Loses NULL and the types (timestamptz, numeric, jsonb). |
+| Read rows in the binary format | Measured: not faster than text (M8-0). Needs a decoder for each type and a time zone database for `timestamptz`. Extension types have no decoder. |
+| Rewrite the SQL to add `LIMIT` | The server could stop earlier. But Armarium would change the SQL of the user, and the change is not always correct (set operations, `FETCH FIRST`, parenthesized queries). |
 | Run local SQL with DuckDB and its PostgreSQL extension | DuckDB can read PostgreSQL directly. But it is a second SQL engine next to SQLite, with a different sandbox and edit model ([ADR-0003](0003-sqlite-as-engine.md), [ADR-0009](0009-sql-sandbox.md)). |
 
 ## Consequences
@@ -110,3 +142,7 @@
 - A row limit can cut an extract. The truncated mark must be visible everywhere, or local results can be
   silently wrong.
 - Armarium must handle network errors, timeouts, TLS, and credentials. Today it has none of these.
+- The console limit protects the client, not the server. Without `LIMIT` in the SQL, the server can still
+  sort all rows before it sends the first row (M8-0: 6.7 s for `ORDER BY` over 10 million rows, 1.6 s with
+  `LIMIT 1000`).
+- `EXPLAIN` and other statements that are not queries are not available in a remote console.

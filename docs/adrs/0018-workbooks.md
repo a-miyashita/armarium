@@ -40,6 +40,13 @@
   The UI shows them in a bar at the top of the workbook.
 - SQL uses them as `:name`. Armarium sends them as bind variables to the remote server and to SQLite. It
   never pastes the values into the SQL text.
+- For PostgreSQL, a small lexer changes `:name` to `$1`, `$2`, … It skips string literals (also `E''` and
+  dollar quotes), quoted identifiers, comments, and `::`. A `:name` that is not declared is an error, never
+  a silent change. (One ambiguity: an array slice `arr[lo:hi]` looks like the parameter `:hi`. The user
+  writes `arr[lo : hi]`.)
+- Armarium binds a value with its declared type (`date` → `DATE`, `integer` → `INT8`, `text` → `TEXT`). The
+  server converts a `date` value to `timestamptz` at midnight in the session time zone. A `text` value
+  against a number column fails on the server, so the user declares the right type.
 - Output file names can use `{:name}` (for example, `out/report_{:month}.xlsx`).
 
 ### 4. Extracts belong to a workbook
@@ -51,6 +58,18 @@
   the workbook. Armarium offers to replace literals that match workbook parameters (for example,
   `'2026-11-01'` → `:month_start`).
 
+### 5. Workbook results under the SQL sandbox
+
+- A local cell can read the result of an earlier local cell of the same workbook by its name.
+- Implementation (checked in M8-0): the result is an internal result table (`__arm_res_N`). Just before a
+  local cell of the workbook runs, Armarium creates a temporary view with the result name over that table,
+  and it drops the view after the cell. The SQLite authorizer reports a read through a view with the view
+  name as the accessor, so the sandbox ([ADR-0009](0009-sql-sandbox.md)) allows the read only through these
+  views. Other tabs never see the views.
+- The sandbox gets a **read-only set**: names that user SQL can read but not write. Workbook results and
+  extracts are in it. (Today a table is either a working table, which SQL can read and write, or not readable.)
+- A result name must not be the name of a source, because a temporary view hides a table with the same name.
+
 ## Alternatives considered
 
 | Alternative | Evaluation |
@@ -60,6 +79,9 @@
 | A JSON or notebook format (for example, like `.ipynb`) | Precise, but hard to read in a diff and hard to write by hand. Plain SQL with comment directives opens in any SQL editor. |
 | A lineage graph (sources → extracts → outputs) as the main UI | Good for an overview, but too heavy for daily work. It can come later as an extra view of the same data. |
 | A scripting language (Python) for jobs | Flexible, but it is a second programming environment inside Armarium, with a much larger security surface. |
+| Positional parameters (`$1`) or `?` in the file | No conversion needed for PostgreSQL. But the file is hard to read, and SQLite and PostgreSQL use different forms. |
+| Paste the parameter values into the SQL text | Simple. But it is open to SQL injection through parameter values, and quoting rules differ between dialects. |
+| Workbook results as real tables with the result name | The name would be visible to all tabs, and the sandbox would allow DML on them. |
 
 ## Consequences
 
@@ -74,3 +96,5 @@
 - A new file format to design, parse, and keep compatible.
 - Two places to write SQL (consoles and workbooks). The UI must make the move from a console to a workbook easy.
 - If the workbook file changes outside Armarium while it is open, Armarium must detect it, as for data files.
+- The SQL sandbox gets more rules (the read-only set and reads through the workbook views). The regression
+  tests of the sandbox must cover them.

@@ -1,0 +1,26 @@
+[package]
+name = "armarium-spike-pg"
+description = "M8-0 spike: PostgreSQL client, extracts into SQLite, LIMIT detection, workbook parameters"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# A separate workspace: the spike does not change the main build, Cargo.lock, or CI.
+[workspace]
+
+[dependencies]
+# Only for the authorizer experiment. armarium-core enables the rusqlite "session" feature, which needs
+# libclang (bindgen) to build.
+armarium-core = { path = "../../crates/armarium-core", optional = true }
+rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
+postgres = { version = "0.19", features = ["with-chrono-0_4"] }
+tokio-postgres-rustls = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
+sqlparser = "0.64"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+anyhow = "1"
+
+[features]
+core-authz = ["dep:armarium-core"]

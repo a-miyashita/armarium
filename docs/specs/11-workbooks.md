@@ -65,13 +65,31 @@ GROUP BY 1 ORDER BY 1;
 
 ## 4. Parameters
 
-- SQL uses a parameter as `:name`. Armarium sends the values as bind variables:
+- SQL uses a parameter as `:name`. A name is a letter or `_`, then letters, digits, or `_` (non-ASCII letters
+  are allowed). Armarium sends the values as bind variables:
   - SQLite supports `:name` directly.
-  - For PostgreSQL, Armarium changes `:name` to `$1`, `$2`, … It skips string literals, quoted identifiers,
-    comments, and the cast operator `::`.
-- A `date` value is sent as a date, an `integer` value as an integer, and a `text` value as text.
+  - For PostgreSQL, Armarium changes `:name` to `$1`, `$2`, … The same name gets the same number. A small lexer
+    skips:
+    - string literals `'…'` (with `''`), escape strings `E'…'` (with `\'`), and `U&'…'`
+    - dollar-quoted strings `$$…$$` and `$tag$…$tag$`
+    - quoted identifiers `"…"` (with `""`)
+    - comments `--` and `/* … */` (nested)
+    - the cast operator `::` and `:=` (named arguments)
+  - Example: `WHERE d >= :month_start AND label <> ':x' AND n = :n::int` → `WHERE d >= $1 AND label <> ':x' AND n = $2::int`.
+- SQL with `$1` placeholders is an error in a workbook. Workbooks use only `:name`.
+- An array slice with a column name (`arr[lo:hi]`) looks like the parameter `:hi`. It is an error (not
+  declared), never a silent change. Write `arr[lo : hi]`.
+- A `date` value is sent as a date (`DATE`), an `integer` value as an integer (`INT8`), and a `text` value as
+  text (`TEXT`):
+  - A `date` value compared with a `timestamptz` column means midnight in the session time zone
+    ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 3.3).
+  - A `text` value compared with a number column fails on the server (`operator does not exist: integer =
+    text`). Declare the parameter as `integer`, or write a cast (`:p::int`).
 - If a cell uses a parameter that is not declared, the run stops before the first cell, with an error that names
   the parameter and the cell.
+- `LIMIT :n` in a remote cell: the limit is not a number literal, so the top-level limit is not known
+  (spec 10, section 6). A remote cell has no default limit, so the server limit applies and the extract is not
+  marked truncated.
 - The parameter bar shows the values. Changing a value in the bar changes the default in the file. (A later
   version can keep the last values separately.)
 
@@ -87,6 +105,15 @@ GROUP BY 1 ORDER BY 1;
   atomically. The cell shows the last file that it wrote.
 - Workbook results stay in the session database until the workbook tab closes. They are not saved, and other
   consoles cannot see them. To keep one, use an output cell or "Save as scratch".
+- A local cell reads a workbook result by its name (`FROM report`). Implementation (checked in M8-0):
+  - The result is an internal result table (`__arm_res_N`).
+  - Just before a local cell of the workbook runs, Armarium creates a temporary view for each result of the
+    workbook (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_N`). It drops the views after the cell.
+  - The SQLite authorizer reports a read through a view with the view name as the accessor. The sandbox allows
+    a read of `__arm_res_N` only through these views, and it allows no writes to them (the read-only set of
+    [ADR-0018](../adrs/0018-workbooks.md), section 5).
+  - A result name must not be the name of a source or an extract, because a temporary view hides a table with
+    the same name.
 
 ## 6. From a console to a workbook
 
@@ -156,7 +183,7 @@ GROUP BY 1 ORDER BY 1;
 
 | # | Question | Proposal |
 |---|---|---|
-| 1 | Can a local cell use the result of another local cell by name? | Yes (workbook results). Implementation: a result table that Armarium maps to the name for the cells of this workbook only. Check this with the authorizer in a spike. |
+| 1 | Can a local cell use the result of another local cell by name? | **Decided (M8-0)**: yes, through temporary views and a read-only set in the sandbox (section 5). |
 | 2 | More than one statement in one cell | No, in the first version. |
 | 3 | Parameter values for one run without changing the file | Later ("Run with values…"). |
 | 4 | Output to XLSX with more than one sheet | Later (`-- @output a, b -> out/report.xlsx` with one sheet for each name). |
