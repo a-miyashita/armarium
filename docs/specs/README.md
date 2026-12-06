@@ -17,6 +17,8 @@ The goal is that AI agents can also use Armarium as an MCP server.
 | 07 | [SQL](07-sql.md) | Supported SQL, table names, and how Armarium runs queries and shows results |
 | 08 | [MCP server](08-mcp-server.md) | MCP tools and operation modes |
 | 09 | [Roadmap](09-roadmap.md) | Milestones, tasks, and dependencies |
+| 10 | [Remote sources and extracts](10-remote-sources-and-extracts.md) | Connections to remote databases (PostgreSQL first), consoles, extracts, and row limits (proposal) |
+| 11 | [Workbooks](11-workbooks.md) | Repeatable jobs in `.armsql` files: parameters, cells, and outputs (proposal) |
 
 For the design decisions, see the [ADR index](../adrs/README.md).
 
@@ -25,3 +27,6 @@ For the design decisions, see the [ADR index](../adrs/README.md).
 The specifications are **Draft**. The ADRs are **Accepted** (2026-10-11).
 The first implementation (M0 to M5) is done. For the status and the known limits, see [09. Roadmap](09-roadmap.md), section 5.
 ADR-0005, 0006, 0007, 0008, 0009, and 0012 have amendments with the results of the implementation.
+
+Documents 10 and 11 are proposals. They depend on ADR-0017 and ADR-0018, which are **Proposed** (2026-12-06).
+The wireframes for them are in [wireframes/](wireframes/).

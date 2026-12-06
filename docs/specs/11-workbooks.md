@@ -1,0 +1,162 @@
+# 11. Workbooks
+
+- Status: Draft (proposal; depends on [ADR-0018](../adrs/0018-workbooks.md), which is Proposed)
+- Last updated: 2026-12-06
+
+## 1. Overview
+
+A workbook keeps a repeatable job in one file: remote SQL that makes extracts, local SQL that combines them,
+and outputs that write files. "Run all" with new parameter values runs the job again (for example, every month).
+
+Workbooks use the connections, extracts, and row limits of [10. Remote sources and extracts](10-remote-sources-and-extracts.md).
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| Workbook | A `.armsql` file with parameters and cells. |
+| Cell | One step of a workbook: a remote cell, a local cell, or an output cell. |
+| Parameter | A named value (`:month_start`) that cells use. The workbook declares it with a type and a default value. |
+| Workbook result | The result of a local cell. Later cells and output cells of the same workbook can use it by name. |
+
+## 3. File format
+
+A workbook is a UTF-8 text file with the extension `.armsql`. It is SQL with comment directives, so any SQL
+editor can open it.
+
+```sql
+-- armarium workbook 1
+-- @param month_start date = 2026-11-01
+-- @param month_end   date = 2026-12-01
+-- @param month       text = 2026-11
+
+-- @cell pg-prod -> orders_2026
+SELECT id, customer_id, ordered_at, total
+FROM orders
+WHERE ordered_at >= :month_start AND ordered_at < :month_end;
+
+-- @cell pg-auth -> active_users
+SELECT id, region_code FROM users WHERE deleted_at IS NULL;
+
+-- @cell local -> report
+SELECT u.region_code, COUNT(*) AS orders, SUM(o.total) AS revenue
+FROM orders_2026 o JOIN active_users u ON u.id = o.customer_id
+GROUP BY 1 ORDER BY 1;
+
+-- @output report -> out/report_{:month}.xlsx
+```
+
+### 3.1 Rules
+
+| Directive | Syntax | Meaning |
+|---|---|---|
+| Header | `-- armarium workbook 1` | The first line. The number is the format version. |
+| Parameter | `-- @param <name> <type> = <default>` | `<type>` is `text`, `date`, or `integer`. |
+| Remote cell | `-- @cell <connection> -> <extract> [limit=<n>]` | Runs on the connection. Makes or replaces the extract. No row limit unless `limit=` is given. |
+| Local cell | `-- @cell local -> <name>` | Runs in SQLite. Makes a workbook result. |
+| Output cell | `-- @output <name> -> <path>` | Writes a workbook result or an extract to a file. The extension selects CSV, TSV, or XLSX. |
+
+- The SQL of a cell is the text from the line after its directive to the next directive or the end of the file.
+  A cell has one statement.
+- Other comments and blank lines are kept when Armarium writes the file.
+- Connections are referred to by name. The file never contains credentials or host names.
+- A relative output path is relative to the folder of the workbook file. `{:name}` in a path is replaced with
+  the parameter value.
+
+## 4. Parameters
+
+- SQL uses a parameter as `:name`. Armarium sends the values as bind variables:
+  - SQLite supports `:name` directly.
+  - For PostgreSQL, Armarium changes `:name` to `$1`, `$2`, … It skips string literals, quoted identifiers,
+    comments, and the cast operator `::`.
+- A `date` value is sent as a date, an `integer` value as an integer, and a `text` value as text.
+- If a cell uses a parameter that is not declared, the run stops before the first cell, with an error that names
+  the parameter and the cell.
+- The parameter bar shows the values. Changing a value in the bar changes the default in the file. (A later
+  version can keep the last values separately.)
+
+## 5. Running
+
+- "Run all" runs the cells from top to bottom. It stops at the first error. "■ Stop" cancels the running cell.
+  The cells after it do not run.
+- "▶" on a cell runs only that cell. It uses the current extracts and workbook results.
+- Each cell shows its state: `Waiting`, `Fetching… N rows`, `✓ N rows · time`, `Error`, or `Stale`.
+- A cell is **stale** when its SQL or a parameter that it uses changed after its last run, or when a cell
+  above it ran again. "Run stale cells" runs only those, in order.
+- Output cells overwrite the file without a question. They write to a temporary file and replace the file
+  atomically. The cell shows the last file that it wrote.
+- Workbook results stay in the session database until the workbook tab closes. They are not saved, and other
+  consoles cannot see them. To keep one, use an output cell or "Save as scratch".
+
+## 6. From a console to a workbook
+
+"Add to workbook…" in a remote console opens a dialog:
+
+| Field | Notes |
+|---|---|
+| Workbook | A registered workbook, or "New workbook…" |
+| Position | "After [n] <name>", or "At the end" |
+| Extract name | The default is the current "Extract to" name. |
+| Literals that match workbook parameters | Check boxes such as `'2026-11-01'` → `:month_start`. Armarium finds the literals that are equal to a parameter value. |
+
+- After "Add cell", the extract moves to the workbook (the workbook is the new owner). The console keeps its text.
+
+## 7. Workspace and files
+
+- The workspace keeps a list of the registered workbooks (`"workbooks": [{ "id": "…", "path": "…" }]` in
+  `workspace.json`). The tree shows them in the **WORKBOOKS** group. "+ Open workbook…" registers a file.
+- Armarium saves the workbook file when the user changes a cell or a parameter (as for scratch sources: 2 seconds
+  after the last change, and when the tab closes).
+- Armarium monitors the file. If another program (for example, an AI agent or Git) changes it, Armarium reloads
+  it when there are no unsaved changes. If there are, it asks the user.
+- Extracts that a workbook makes belong to the workbook. Unregistering the workbook asks whether to delete its
+  extracts too.
+
+## 8. UI
+
+### 8.1 Workbook tab
+
+```
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Tabs: [monthly_report] [● pg-prod · console 1] [● Local · console 1]       │
+├────────────────────────────────────────────────────────────────────────────┤
+│ Parameters :month_start [2026-11-01] :month_end [2026-12-01]               │
+│            :month [2026-11]                                                │
+├────────────────────────────────────────────────────────────────────────────┤
+│ [■ Stop] Running 2 of 4 · 0:07       Saved · monthly_report.armsql         │
+├────────────────────────────────────────────────────────────────────────────┤
+│ [1] pg-prod → orders_2026   ✓ 48,213 rows · 1.8 s           no limit [▶]   │
+│     SELECT … WHERE ordered_at >= :month_start AND …;                       │
+│ [2] pg-auth → active_users  Fetching… 7,950 rows ████░░      no limit [▶]  │
+│     SELECT id, region_code FROM users WHERE deleted_at IS NULL;            │
+│ [3] Local → report          Waiting                limit 1,000,000 [▶]     │
+│     SELECT u.region_code, COUNT(*) … GROUP BY 1 ORDER BY 1;                │
+│ [4] Output report → out\report_{:month}.xlsx  last: report_2026-10.xlsx    │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+- When not running, the toolbar has "▶ Run all", "↻ Run stale cells", and "+ Cell".
+- A cell shows its result grid under the SQL when the user expands it.
+- "Edit as text" shows the whole `.armsql` text in one editor.
+
+### 8.2 Wireframes
+
+| Screen | Image |
+|---|---|
+| Workbook: parameters and Run all | [c1-workbook-run.png](wireframes/c1-workbook-run.png) |
+| Add a console query to a workbook | [c2-add-to-workbook.png](wireframes/c2-add-to-workbook.png) |
+
+## 9. MCP server
+
+- Not in the first version. Later: `list_workbooks`, and `run_workbook` with parameter values, for the
+  connections that the MCP options allow ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 8).
+- An agent can already edit a `.armsql` file as text. Armarium reloads it (section 7).
+
+## 10. Open questions
+
+| # | Question | Proposal |
+|---|---|---|
+| 1 | Can a local cell use the result of another local cell by name? | Yes (workbook results). Implementation: a result table that Armarium maps to the name for the cells of this workbook only. Check this with the authorizer in a spike. |
+| 2 | More than one statement in one cell | No, in the first version. |
+| 3 | Parameter values for one run without changing the file | Later ("Run with values…"). |
+| 4 | Output to XLSX with more than one sheet | Later (`-- @output a, b -> out/report.xlsx` with one sheet for each name). |

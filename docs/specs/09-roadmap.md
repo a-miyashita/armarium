@@ -1,7 +1,7 @@
 # 09. Roadmap and implementation plan
 
 - Status: Draft
-- Last updated: 2026-11-02
+- Last updated: 2026-12-06
 
 ## 1. Milestones
 
@@ -21,8 +21,12 @@ M0 Foundation ──▶ M1 Viewer ──▶ M2 Edit and save ──▶ M3 SQL �
 | M5 | MCP | `armarium-mcp` (stdio) gives the tools in [08. MCP server](08-mcp-server.md). |
 | M6 | Extensions | Overwrite Excel files, GUI-attached MCP mode, automatic backup, Parquet support, and others |
 | M7 | Scratch sources | "Save as new source" is replaced by "Save as scratch". The user can save a SELECT result in one click, find it in the "Scratch" group, edit it, export it, and move it to a normal file with "Save as". |
+| M8 | Remote sources and extracts (proposed) | The user registers a PostgreSQL connection, browses its schemas, runs SELECT in a remote console, and uses the extract in local SQL. See [10. Remote sources and extracts](10-remote-sources-and-extracts.md) and ADR-0017. |
+| M9 | Workbooks (proposed) | The user runs a `.armsql` workbook with parameters, and its output cells write files. See [11. Workbooks](11-workbooks.md) and ADR-0018. |
 
 M7 depends on M3 (results and export) and M2 (save). It does not depend on M5 or M6, and the order of M6 and M7 is free.
+
+M8 and M9 are proposals (ADR-0017 and ADR-0018 are Proposed). M8 depends on M3 and M7. M9 depends on M8.
 
 ## 2. Tasks
 
@@ -117,6 +121,37 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 | M7-9 | MCP: add `scratch` to the `list_sources` output. `unregister_source` follows M7-5. | M7-5, M5-2 |
 | M7-10 | Tests: number is never used again (delete, restart), cancel leaves no file, automatic save and its failure, "Save as" moves the data and keeps the SQL name, delete removes the file, cleanup, a query on `scratch_01` after the save. | M7-2 to M7-6 |
 
+### M8 Remote sources and extracts (proposed)
+
+For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md).
+
+| ID | Task | Depends on |
+|---|---|---|
+| M8-0 | **Spike**: PostgreSQL client crate and TLS. Read 10 million rows with a cursor into an SQLite file in batches. Measure time and memory. Cancel a running query. | - |
+| M8-1 | `workspace`: `connections` list and `kind: "extract"` sources (optional fields, version stays 1). Passwords in the Windows Credential Manager (`keyring`). | M1-2 |
+| M8-2 | `remote`: A trait for a remote type (connect, list schemas and tables, query with a cursor, cancel, type mapping). PostgreSQL implementation with read-only sessions. | M8-0 |
+| M8-3 | `remote`: Find a top-level `LIMIT` / `FETCH FIRST`. Apply the row limits and detect truncation. | M8-2 |
+| M8-4 | `engine`: Extract files (data and metadata), atomic replacement, load into the session database, read-only enforcement for grid edits and DML. | M8-2, M1-6 |
+| M8-5 | `engine`: Refresh, Duplicate as scratch, delete, rename. Names in the shared namespace. | M8-4, M7-2 |
+| M8-6 | Tauri commands and `ui/src/api.ts` for connections, remote schema, remote run, and extracts. | M8-4 |
+| M8-7 | UI: tree groups (LOCAL, WORKBOOKS, REMOTE), connection dialog, console tabs bound to a data source, remote console (Extract to, Row limit, preview), extract table tab with provenance, truncated marks, peek on double-click. Texts in English and Japanese. | M8-6 |
+| M8-8 | MCP: `list_sources` shows extracts with provenance and `truncated`. | M8-4, M5-2 |
+| M8-9 | Tests: type mapping, truncation, refresh keeps the old extract on error, read-only session refuses writes, credentials never in `workspace.json` or logs. A PostgreSQL service container in CI. | M8-2 to M8-5 |
+
+### M9 Workbooks (proposed)
+
+For the behavior, see [11. Workbooks](11-workbooks.md).
+
+| ID | Task | Depends on |
+|---|---|---|
+| M9-1 | `workbook`: Parse and write the `.armsql` format. Keep comments and blank lines. | - |
+| M9-2 | `workbook`: Parameters and binding (`:name` for SQLite, `$n` for PostgreSQL, skip literals, comments, and `::`). | M9-1, M8-2 |
+| M9-3 | `workbook`: Run all, run one cell, stop, stale state, workbook results for local cells. | M9-2, M8-4 |
+| M9-4 | `workbook`: Output cells (CSV, TSV, XLSX, `{:name}` in paths, atomic replacement). | M9-3, M3-7 |
+| M9-5 | `workspace`: `workbooks` list, file monitoring and reload, extract ownership. | M9-1, M8-1 |
+| M9-6 | UI: workbook tab (parameter bar, cells, progress), "Add to workbook…" dialog with literal-to-parameter matching, "Edit as text". | M9-3, M8-7 |
+| M9-7 | Tests: round trip of the file format, parameter binding with tricky SQL, Run all stops at the first error, output files. | M9-1 to M9-4 |
+
 ## 3. Distribution
 
 - Make an NSIS installer (per-user installation) and an MSI with the Tauri bundler.
@@ -134,6 +169,7 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 | Q4 | Do we allow temporary views (`CREATE TEMP VIEW`) for work in a query tab? | **Decided for now**: no (ADR-0009). |
 | Q5 | Check the license notices (SQLite: public domain; calamine, umya-spreadsheet, ts-rs: MIT; license of the selected grid) and generate a NOTICE file. | M0 |
 | Q6 | Method of code signing | **Decided for now**: no signing. Distribute an unsigned MSI and `cargo install` (ADR-0016). |
+| Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | Before M8 starts. The open questions in documents 10 and 11 are decided in M8-0 and during M8 and M9. |
 
 ## 5. Implementation status (2026-10-11)
 
