@@ -184,7 +184,8 @@ export function PagedGrid(props: PagedGridProps) {
           themeOverride: { textDark: "#d33" },
         };
       }
-      const display = v ?? (nullDisplay === "null" ? "NULL" : "");
+      // REAL values show 15 significant digits. Edit and copy use the full text (`v`).
+      const display = page.display?.get(`${index}:${col - 1}`) ?? v ?? (nullDisplay === "null" ? "NULL" : "");
       return {
         kind: GridCellKind.Text,
         data: v ?? "",
@@ -356,8 +357,11 @@ export function toPage(p: {
   rowNumbers: number[];
   data: (string | null)[][];
   notes: { row: number; col: number; kind: string; text: string }[];
+  display?: { row: number; col: number; text: string }[];
 }): Page {
   const notes = new Map<string, { kind: string; text: string }>();
   for (const n of p.notes) notes.set(`${n.row}:${n.col}`, { kind: n.kind, text: n.text });
-  return { rids: p.rids, rowNumbers: p.rowNumbers, data: p.data, notes };
+  const display = new Map<string, string>();
+  for (const d of p.display ?? []) display.set(`${d.row}:${d.col}`, d.text);
+  return { rids: p.rids, rowNumbers: p.rowNumbers, data: p.data, notes, display };
 }

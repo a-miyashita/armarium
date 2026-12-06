@@ -20,6 +20,8 @@ This directory records the design decisions of Armarium. For the format, see [AD
 | [0014](0014-paged-grid-ipc.md) | The grid fetches only the visible rows through IPC | Accepted |
 | [0015](0015-cargo-install-distribution.md) | Publish to crates.io so that `cargo install armarium` works | Accepted |
 | [0016](0016-installers-and-code-signing.md) | Distribute an unsigned MSI and `cargo install` for now | Accepted |
+| [0017](0017-remote-sources-through-extracts.md) | Connect to remote databases, and use their data only through extracts | Accepted |
+| [0018](0018-workbooks.md) | Keep repeatable extract-and-combine jobs in workbook files | Accepted |
 
 ## Status values
 

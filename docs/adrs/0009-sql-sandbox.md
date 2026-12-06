@@ -96,3 +96,30 @@ Armarium enables the authorizer when it prepares user SQL. The authorizer allows
   The user can query it, edit it, export it, and move it to a normal file with "Save as".
 - The sandbox does not change. SQL still cannot create tables or write files. Rust code writes the file.
 - For the full behavior, see section 6 of [04. Workspace](../specs/04-workspace.md).
+
+### 2026-12-06: Extracts and workbook results ([ADR-0017](0017-remote-sources-through-extracts.md), [ADR-0018](0018-workbooks.md))
+
+The spike M8-0 checked these changes with the `Sandbox` of today. They are implemented in M8-4 and M9-3.
+
+- **Read-only set.** The authorizer gets a set of tables that user SQL can read but not write: extracts and
+  workbook results. Reason: today a table is either a working table (read and write) or not readable, and
+  M8-0 showed that an extract in the working set accepts `UPDATE` and `DELETE`.
+- **Extracts are attached, not copied.** Armarium attaches each extract file read-only
+  (`file:…?mode=ro`) with its internal SQL. The rules of section 2 change:
+  - `SQLITE_LIMIT_ATTACHED` is no longer 0. It is 10, the default `SQLITE_MAX_ATTACHED`: `cargo install`
+    ([ADR-0015](0015-cargo-install-distribution.md)) does not apply build flags from the repository, so a
+    larger build limit is not possible. Armarium attaches extracts on demand, for the statement that runs
+    ([10. Remote sources and extracts](../specs/10-remote-sources-and-extracts.md), section 5.2). User SQL
+    still cannot attach a database, because the authorizer refuses `SQLITE_ATTACH` and `SQLITE_DETACH`
+    (section 1).
+  - The authorizer allows `SQLITE_READ` in an attached extract database, for the tables of the read-only set.
+    It still allows writes only in `main`.
+  - A read-only attach also refuses writes in SQLite itself, as a second layer.
+- **Workbook results through temporary views.** Just before a local cell of a workbook runs, Armarium creates
+  a temporary view for each result of the workbook (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_N`),
+  and it drops the views after the cell. SQLite gives the view name as the accessor (the fourth argument of the
+  authorizer) when SQL reads a table through a view. The authorizer allows `SQLITE_READ` of `__arm_res_N` only
+  with the accessor of its view, and `SQLITE_READ` of the view in `temp` only for the cells of that workbook.
+  User SQL still cannot read `__arm_res_*` directly.
+- The regression tests of the sandbox (M3-8) get cases for these rules: DML on an extract, DML on a workbook
+  result, a direct read of `__arm_res_N`, and a read of a workbook view from another tab.

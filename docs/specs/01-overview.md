@@ -1,7 +1,7 @@
 # 01. Overview
 
 - Status: Draft
-- Last updated: 2026-11-02
+- Last updated: 2026-12-06
 
 ## 1. Purpose
 
@@ -41,7 +41,7 @@ We make a desktop application. The user registers many tabular files (CSV, TSV, 
 - Calculate or edit Excel formulas (Armarium shows only the cached values)
 - Edit Excel formatting, charts, or pivot tables
 - Co-editing, and direct connection to cloud storage
-- Connection to databases (for example, PostgreSQL)
+- Connection to databases. This was out of scope for the first release. [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) adds it in M8 ([10. Remote sources and extracts](10-remote-sources-and-extracts.md)).
 - Official support for macOS and Linux (Armarium can possibly run there, but we do not test it)
 
 ## 4. Terms

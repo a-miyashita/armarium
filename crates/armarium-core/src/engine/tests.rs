@@ -977,3 +977,44 @@ fn scratch_cleanup_deletes_only_unregistered_scratch_files() {
     assert!(other.exists());
     assert!(path.exists());
 }
+
+#[test]
+fn grid_shows_real_values_with_15_digits() {
+    let e = env();
+    let t = e.add(&e.file("r.csv", b"id,r\n1,0.1\n2,0.2\n"));
+    e.engine.open_table(t).unwrap();
+    let page = e.engine.fetch_rows(t, None, 0, 10).unwrap();
+    // Stored values with at most 15 digits need no grid text.
+    assert!(page.display.is_empty(), "{:?}", page.display);
+
+    let run =
+        e.sql("SELECT sum(r) AS s, 1.0 / 3 AS third, 0.5 AS half, 'x' AS t FROM r WHERE id <= 2");
+    let StatementResult::Rows { result_id, .. } = &run.results[0] else {
+        panic!("{:?}", run.results[0])
+    };
+    let page = e.engine.fetch_result(*result_id, 0, 10).unwrap();
+    // The value text stays exact (edit, copy). The grid text is rounded.
+    assert_eq!(page.data[0][0].as_deref(), Some("0.30000000000000004"));
+    let shown: Vec<(u32, u32, &str)> = page
+        .display
+        .iter()
+        .map(|d| (d.row, d.col, d.text.as_str()))
+        .collect();
+    assert_eq!(shown, vec![(0, 0, "0.3"), (0, 1, "0.333333333333333")]);
+}
+
+#[test]
+fn wide_tables_page_without_real_display() {
+    let e = env();
+    // 1,000 columns: a page with the REAL columns needs 2 + 2 × 1,000 result columns, more
+    // than the 2,000 that SQLite allows.
+    let header: Vec<String> = (0..1000).map(|i| format!("c{i}")).collect();
+    let row = vec!["0.5"; 1000];
+    let csv = format!("{}\n{}\n", header.join(","), row.join(","));
+    let t = e.add(&e.file("wide.csv", csv.as_bytes()));
+    e.engine.open_table(t).unwrap();
+    let page = e.engine.fetch_rows(t, None, 0, 10).unwrap();
+    assert_eq!(page.data.len(), 1000);
+    assert_eq!(page.data[999][0].as_deref(), Some("0.5"));
+    assert!(page.display.is_empty());
+}

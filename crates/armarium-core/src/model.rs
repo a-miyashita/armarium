@@ -309,6 +309,19 @@ pub struct RowPage {
     pub data: Vec<Vec<Option<String>>>,
     /// Cells that have a formula or an Excel error: (row index in this page, column index, note).
     pub notes: Vec<CellNote>,
+    /// REAL cells that the grid shows with 15 significant digits (`0.3` for
+    /// `0.30000000000000004`). `data` keeps the full text for edit and copy.
+    pub display: Vec<CellDisplay>,
+}
+
+/// The grid text of one cell, when it is not the same as the value text.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CellDisplay {
+    pub row: u32,
+    pub col: u32,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
