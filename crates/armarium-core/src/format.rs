@@ -28,7 +28,29 @@ pub fn real_display(f: f64) -> Option<String> {
     }
     let rounded: f64 = format!("{f:.14e}").parse().ok()?;
     // Near f64::MAX the rounding can go up to infinity: keep the full text then.
-    (rounded.is_finite() && rounded != f).then(|| real_to_text(rounded))
+    (rounded.is_finite() && rounded != f).then(|| sqlite_style(rounded))
+}
+
+/// Writes a finite REAL in the notation of SQLite's `CAST(x AS TEXT)`, so that rounded and
+/// unrounded cells of one column look the same. SQLite writes the shortest digits that give
+/// back the value. It uses an exponent when the decimal exponent is below -4 or at least 17
+/// (`1.0e-05`, `1.0e+17`), and it always writes a decimal point (`3.0`).
+fn sqlite_style(f: f64) -> String {
+    // Rust `{:e}` writes the shortest digits too, as `<mantissa>e<exp>`.
+    let sci = format!("{f:e}");
+    let (mantissa, exp) = sci.split_once('e').expect("`{:e}` writes an exponent");
+    let exp: i32 = exp.parse().expect("`{:e}` writes an integer exponent");
+    if !(-4..17).contains(&exp) {
+        let point = if mantissa.contains('.') { "" } else { ".0" };
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{mantissa}{point}e{sign}{:02}", exp.abs());
+    }
+    let plain = format!("{f}");
+    if plain.contains('.') {
+        plain
+    } else {
+        format!("{plain}.0")
+    }
 }
 
 /// Converts the text that the user entered to a value of the logical type.
@@ -233,6 +255,44 @@ mod tests {
         assert_eq!(real_display(-0.000001), None);
         assert_eq!(real_display(f64::INFINITY), None);
         assert_eq!(real_display(f64::MAX), None);
+        assert_eq!(real_display(-0.0), None);
+        assert_eq!(real_display(5e-324), None);
+    }
+
+    #[test]
+    fn real_display_uses_the_sqlite_notation() {
+        use super::real_display;
+        // Large and small exponents keep the exponent notation of `CAST(x AS TEXT)`.
+        assert_eq!(
+            real_display(1.2345678901234567e300).as_deref(),
+            Some("1.23456789012346e+300")
+        );
+        assert_eq!(
+            real_display(2.2250738585072014e-308).as_deref(),
+            Some("2.2250738585072e-308")
+        );
+        assert_eq!(
+            real_display(1.2345678901234567e-7).as_deref(),
+            Some("1.23456789012346e-07")
+        );
+        assert_eq!(
+            real_display(1.0000000000000002e17).as_deref(),
+            Some("1.0e+17")
+        );
+        // Below 1e17 SQLite writes the plain form with a decimal point.
+        assert_eq!(
+            real_display(1.0000000000000002e16).as_deref(),
+            Some("10000000000000000.0")
+        );
+        assert_eq!(
+            real_display(9.999999999999999e14).as_deref(),
+            Some("1000000000000000.0")
+        );
+        assert_eq!(
+            real_display(0.00012345678901234567).as_deref(),
+            Some("0.000123456789012346")
+        );
+        assert_eq!(real_display(-(0.1 + 0.2)).as_deref(), Some("-0.3"));
     }
 
     use super::*;

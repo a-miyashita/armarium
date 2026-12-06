@@ -91,7 +91,7 @@ The spike M8-0 checked the open points of this document. See
   | `DateStyle` | `ISO` | Same date text on every server |
   | `IntervalStyle` | `postgres` | Same interval text on every server |
   | `bytea_output` | `hex` | `\x…` text |
-  | `extra_float_digits` | `1` | Shortest exact text of float values |
+  | `extra_float_digits` | `3` | Exact text of float values: the shortest exact text on PostgreSQL 12 and later, 17 digits on older servers |
   | `TimeZone` | The time zone of the PC (IANA name), or the connection setting | Text of `timestamptz` (section 5.3) |
 
 - Armarium runs user SQL only as a query: `BEGIN READ ONLY`, then `DECLARE __arm_cursor NO SCROLL CURSOR FOR
@@ -151,6 +151,13 @@ The spike M8-0 checked the open points of this document. See
 - The file has the data table and a metadata table (provenance and the original type of each column).
 - Armarium writes a new file and replaces the old file atomically. If the fetch fails or the user cancels it,
   the old extract stays.
+- On Windows, a file that SQLite has open cannot be replaced or renamed. So before Armarium replaces the file
+  of an attached extract (Refresh), or writes to it (Rename), it does these steps:
+  1. It waits until no running query reads the extract. The fetch into the new file does not wait; only the
+     replacement waits.
+  2. It detaches the file on each connection that has it attached.
+  3. It replaces the file or changes it.
+  4. It attaches the file again. Open grids of the extract then read the new data.
 - The fetch thread sends batches of 10,000 rows through a bounded channel to a writer thread. The writer
   inserts them into the new file in one transaction, with `journal_mode = OFF` (nobody reads the file before
   the rename). The memory does not grow with the number of rows (M8-0: 85 MiB peak for 10 million rows).
@@ -160,6 +167,12 @@ The spike M8-0 checked the open points of this document. See
 - Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
   file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
   the file too.
+- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts whose SQL names occur
+  in the statement, and it detaches extracts that were not used recently when it needs a free slot. A
+  statement can read at most 10 extracts: the default `SQLITE_MAX_ATTACHED` of the bundled SQLite. A build
+  flag cannot raise this limit, because `cargo install` ([ADR-0015](../adrs/0015-cargo-install-distribution.md)) does
+  not apply the build settings of the repository. A statement that names more extracts fails with an error
+  that gives the limit.
 
 ### 5.3 Types
 
@@ -192,6 +205,11 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 - REAL values have binary noise in sums (`0.1 + 0.2` → `0.30000000000000004`), as for other sources. Users
   write `round(sum(x), 2)` for a fixed number of decimals. The grid shows at most 15 significant digits
   (open question 8), so the noise of a sum is not visible there.
+- A `numeric` column can have INTEGER, REAL, and TEXT values together, and the data table declares no type
+  for it (no affinity). SQLite sorts and compares TEXT after all numbers, so the few TEXT values (more than 15
+  significant digits) are wrong in comparisons, sorting, `min`, and `max`. Example: the TEXT
+  `-12345678901234.567` is greater than `1000`. This is the cost of storing the exact digits. Users write
+  `CAST(x AS REAL)` when they compare such a column.
 
 ### 5.4 Operations
 
@@ -230,7 +248,8 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 | Remote cell in a workbook | No limit (the cell can set one) |
 | Local (console or workbook cell) | 1,000,000 rows in a result |
 
-- If the SQL has a top-level `LIMIT` (or `FETCH FIRST`), that value wins.
+- If the SQL has a top-level `LIMIT` (or `FETCH FIRST … ONLY`), that value wins. `FETCH FIRST … WITH TIES` can
+  return more rows than its count, so Armarium treats it as a limit that is not a number (see below).
 - Armarium reads remote rows from a cursor and stops after the limit. It reads one more row to know whether the
   result is complete. It does not rewrite the SQL.
 - When the SQL has its own `LIMIT` and the result has exactly that many rows, the extract is also marked
@@ -317,7 +336,7 @@ These images come from the design discussion (2026-12-06). They show the intent,
 
 | # | Question | Status |
 |---|---|---|
-| 1 | `numeric`: REAL loses digits after about 15 significant digits. | **Decided (M8-0)**: each value: no decimal point and fits in i64 → INTEGER; at most 15 significant digits → REAL; else TEXT with the exact digits (section 5.3). No loss. A `numeric(p,s)` column with p ≤ 15 is always REAL. |
+| 1 | `numeric`: REAL loses digits after about 15 significant digits. | **Decided (M8-0)**: each value: no decimal point and fits in i64 → INTEGER; at most 15 significant digits → REAL; else TEXT with the exact digits (section 5.3). The stored values lose no digits. A `numeric(p,s)` column with p ≤ 15 and s > 0 is always REAL; with s = 0 it is always INTEGER. Comparisons and sorting can be wrong when one column has TEXT values too (section 5.3). |
 | 2 | `bytea` | **Decided (M8-0)**: TEXT with hex (`\x…`), from `bytea_output = hex`. |
 | 3 | Time zone of `timestamptz` text | **Decided (M8-0)**: the session `TimeZone` is the time zone of the PC; a connection setting can change it (for example, to `UTC`). The text has the offset. In time zones with DST, text order is wrong for one hour around the change (section 5.3). On Windows, M8-2 maps the Windows time zone ID to an IANA name. |
 | 4 | Very large extracts (tens of millions of rows) | **Measured (M8-0)**: 10 million rows in 16.8 s at 85 MiB peak memory (section 5.2). The file is about 1 GB. Progress shows the number of rows. |

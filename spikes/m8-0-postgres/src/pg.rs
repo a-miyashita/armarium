@@ -89,7 +89,7 @@ pub fn connect(o: &ConnOpts) -> Result<Client> {
     // the same on every server.
     cfg.options(&format!(
         "-c default_transaction_read_only=on -c DateStyle=ISO -c IntervalStyle=postgres \
-         -c bytea_output=hex -c extra_float_digits=1 -c TimeZone={}",
+         -c bytea_output=hex -c extra_float_digits=3 -c TimeZone={}",
         o.time_zone
     ));
     let client = cfg.connect(tls_connector(o)?)?;

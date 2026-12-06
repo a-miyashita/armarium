@@ -1002,3 +1002,19 @@ fn grid_shows_real_values_with_15_digits() {
         .collect();
     assert_eq!(shown, vec![(0, 0, "0.3"), (0, 1, "0.333333333333333")]);
 }
+
+#[test]
+fn wide_tables_page_without_real_display() {
+    let e = env();
+    // 1,000 columns: a page with the REAL columns needs 2 + 2 × 1,000 result columns, more
+    // than the 2,000 that SQLite allows.
+    let header: Vec<String> = (0..1000).map(|i| format!("c{i}")).collect();
+    let row = vec!["0.5"; 1000];
+    let csv = format!("{}\n{}\n", header.join(","), row.join(","));
+    let t = e.add(&e.file("wide.csv", csv.as_bytes()));
+    e.engine.open_table(t).unwrap();
+    let page = e.engine.fetch_rows(t, None, 0, 10).unwrap();
+    assert_eq!(page.data.len(), 1000);
+    assert_eq!(page.data[999][0].as_deref(), Some("0.5"));
+    assert!(page.display.is_empty());
+}

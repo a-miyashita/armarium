@@ -1,7 +1,7 @@
 //! Maps PostgreSQL values to SQLite values (spec 10, section 5.3).
 //!
 //! The input is the PostgreSQL **text** output of a value. The session sets `DateStyle = ISO`,
-//! `IntervalStyle = postgres`, `bytea_output = hex`, `extra_float_digits = 1`, and `TimeZone`.
+//! `IntervalStyle = postgres`, `bytea_output = hex`, `extra_float_digits = 3`, and `TimeZone`.
 
 use postgres::types::{Kind as PgKind, Type};
 use std::fmt::Write;

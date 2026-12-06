@@ -33,6 +33,13 @@ fn real_expr(col: &str) -> String {
     format!("CASE WHEN typeof(t.{c}) = 'real' THEN t.{c} END")
 }
 
+/// Whether a page query can add the [`real_expr`] columns: SQLite limits the number of result
+/// columns (`SQLITE_LIMIT_COLUMN`, 2000 by default). A wider page shows the full REAL text.
+fn fits_real_exprs(conn: &Connection, fixed: usize, ncols: usize) -> Result<bool> {
+    let max = conn.limit(rusqlite::limits::Limit::SQLITE_LIMIT_COLUMN)?;
+    Ok(fixed + 2 * ncols <= max as usize)
+}
+
 /// Reads the REAL value at `idx` and adds a grid text when 15 significant digits change it.
 fn push_display(
     r: &rusqlite::Row<'_>,
@@ -67,7 +74,10 @@ pub fn fetch_table_page(
         .map(|c| display_expr(&c.sql_name, c.logical_type))
         .collect();
     let ncols = cols.len();
-    cols.extend(meta.columns.iter().map(|c| real_expr(&c.sql_name)));
+    let reals = fits_real_exprs(conn, 2, ncols)?;
+    if reals {
+        cols.extend(meta.columns.iter().map(|c| real_expr(&c.sql_name)));
+    }
     let select_cols = if cols.is_empty() {
         "NULL".to_string()
     } else {
@@ -109,7 +119,9 @@ pub fn fetch_table_page(
         });
         for (c, col) in data.iter_mut().enumerate() {
             col.push(r.get(c + 2)?);
-            push_display(r, 2 + ncols + c, rids.len() - 1, c, &mut display)?;
+            if reals {
+                push_display(r, 2 + ncols + c, rids.len() - 1, c, &mut display)?;
+            }
         }
     }
     let mut notes = Vec::new();
@@ -152,7 +164,10 @@ pub fn fetch_result_page(
     let mut cols: Vec<String> = (0..ncols)
         .map(|i| display_expr(&format!("c{i}"), columns[i].logical_type))
         .collect();
-    cols.extend((0..ncols).map(|i| real_expr(&format!("c{i}"))));
+    let reals = fits_real_exprs(conn, 0, ncols)?;
+    if reals {
+        cols.extend((0..ncols).map(|i| real_expr(&format!("c{i}"))));
+    }
     let select_cols = if cols.is_empty() {
         "NULL".to_string()
     } else {
@@ -171,7 +186,9 @@ pub fn fetch_result_page(
         row_numbers.push(offset + row_numbers.len() as u64 + 1);
         for (c, col) in data.iter_mut().enumerate() {
             col.push(r.get(c)?);
-            push_display(r, ncols + c, row_numbers.len() - 1, c, &mut display)?;
+            if reals {
+                push_display(r, ncols + c, row_numbers.len() - 1, c, &mut display)?;
+            }
         }
     }
     Ok(RowPage {

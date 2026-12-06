@@ -87,9 +87,9 @@ GROUP BY 1 ORDER BY 1;
     text`). Declare the parameter as `integer`, or write a cast (`:p::int`).
 - If a cell uses a parameter that is not declared, the run stops before the first cell, with an error that names
   the parameter and the cell.
-- `LIMIT :n` in a remote cell: the limit is not a number literal, so the top-level limit is not known
-  (spec 10, section 6). A remote cell has no default limit, so the server limit applies and the extract is not
-  marked truncated.
+- `LIMIT :n` in a remote cell: Armarium knows the value of `:n` when the cell runs, so it treats the SQL like
+  `LIMIT <value>` (spec 10, section 6). When the result has exactly that many rows, the extract is marked
+  truncated. When the cell also sets `limit=<n>`, the smaller value applies.
 - The parameter bar shows the values. Changing a value in the bar changes the default in the file. (A later
   version can keep the last values separately.)
 
@@ -181,7 +181,7 @@ GROUP BY 1 ORDER BY 1;
 
 ## 10. Open questions
 
-| # | Question | Proposal |
+| # | Question | Status |
 |---|---|---|
 | 1 | Can a local cell use the result of another local cell by name? | **Decided (M8-0)**: yes, through temporary views and a read-only set in the sandbox (section 5). |
 | 2 | More than one statement in one cell | **Decided (2026-12-06)**: no, in the first version. One cell is one statement and makes one result, so the name, the truncated mark, and the stale state stay simple. |

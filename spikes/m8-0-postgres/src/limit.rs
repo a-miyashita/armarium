@@ -32,7 +32,8 @@ fn query_limit(q: &Query) -> TopLimit {
     let own = match (&q.limit_clause, &q.fetch) {
         (Some(LimitClause::LimitOffset { limit: Some(e), .. }), _) => Some(literal(e)),
         (Some(LimitClause::OffsetCommaLimit { limit, .. }), _) => Some(literal(limit)),
-        (_, Some(f)) if f.percent => Some(TopLimit::NotLiteral),
+        // `PERCENT` is not a row count. `WITH TIES` returns more rows than the count: never cut it.
+        (_, Some(f)) if f.percent || f.with_ties => Some(TopLimit::NotLiteral),
         (_, Some(f)) => Some(f.quantity.as_ref().map(literal).unwrap_or(TopLimit::Rows(1))),
         _ => None,
     };
@@ -96,7 +97,7 @@ mod tests {
         assert_eq!(top_level_limit("SELECT * FROM t LIMIT ALL"), None);
         assert_eq!(top_level_limit("SELECT * FROM t FETCH FIRST 7 ROWS ONLY"), Rows(7));
         assert_eq!(top_level_limit("SELECT * FROM t FETCH NEXT ROW ONLY"), Rows(1));
-        assert_eq!(top_level_limit("SELECT * FROM t ORDER BY a FETCH FIRST 3 ROWS WITH TIES"), Rows(3));
+        assert_eq!(top_level_limit("SELECT * FROM t ORDER BY a FETCH FIRST 3 ROWS WITH TIES"), NotLiteral);
         assert_eq!(top_level_limit("SELECT * FROM t LIMIT $1"), NotLiteral);
         assert_eq!(top_level_limit("SELECT * FROM t LIMIT 10 * 2"), NotLiteral);
         assert_eq!(top_level_limit("(SELECT * FROM t LIMIT 5)"), Rows(5));

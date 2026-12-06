@@ -106,10 +106,12 @@ The spike M8-0 checked these changes with the `Sandbox` of today. They are imple
   M8-0 showed that an extract in the working set accepts `UPDATE` and `DELETE`.
 - **Extracts are attached, not copied.** Armarium attaches each extract file read-only
   (`file:…?mode=ro`) with its internal SQL. The rules of section 2 change:
-  - `SQLITE_LIMIT_ATTACHED` is no longer 0. It is the number of extracts that the session needs. User SQL
+  - `SQLITE_LIMIT_ATTACHED` is no longer 0. It is 10, the default `SQLITE_MAX_ATTACHED`: `cargo install`
+    ([ADR-0015](0015-cargo-install-distribution.md)) does not apply build flags from the repository, so a
+    larger build limit is not possible. Armarium attaches extracts on demand, for the statement that runs
+    ([10. Remote sources and extracts](../specs/10-remote-sources-and-extracts.md), section 5.2). User SQL
     still cannot attach a database, because the authorizer refuses `SQLITE_ATTACH` and `SQLITE_DETACH`
     (section 1).
-  - The bundled SQLite is built with `SQLITE_MAX_ATTACHED=125` (the default is 10).
   - The authorizer allows `SQLITE_READ` in an attached extract database, for the tables of the read-only set.
     It still allows writes only in `main`.
   - A read-only attach also refuses writes in SQLite itself, as a second layer.

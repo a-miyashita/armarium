@@ -109,7 +109,10 @@ A product cancel does both: it sets the flag and sends `CancelRequest`.
 ### 4. Read-only session
 
 The session gets startup options: `default_transaction_read_only=on`, `DateStyle=ISO`,
-`IntervalStyle=postgres`, `bytea_output=hex`, `extra_float_digits=1`, and `TimeZone=<zone of the PC>`.
+`IntervalStyle=postgres`, `bytea_output=hex`, `extra_float_digits=3`, and `TimeZone=<zone of the PC>`.
+
+The measurements used `extra_float_digits=1`. It was changed to `3` after the review: on PostgreSQL 12 and later
+both give the shortest exact text, and on older servers only `3` gives an exact text (17 digits).
 
 | User SQL | Through `BEGIN READ ONLY` + `DECLARE CURSOR` | Run directly in the session |
 |---|---|---|
@@ -161,8 +164,8 @@ Output of `spike types` (PostgreSQL type → SQLite storage class → value; ses
 - `numeric` rule (lossless): no decimal point and fits in i64 → INTEGER; a decimal point and at most 15
   significant digits → REAL (a double keeps 15 decimal digits exactly); else TEXT with the exact digits.
   A `numeric(12,2)` column is always REAL. Only very large or very precise values become TEXT.
-- REAL arithmetic shows binary noise: SQLite `sum(0.1, 0.2)` → `0.30000000000000004`, and the grid shows it
-  (`CAST(… AS TEXT)`). This is the same for any REAL source (CSV files too). Users write `round(sum(x), 2)`.
+- REAL arithmetic shows binary noise: SQLite `sum(0.1, 0.2)` → `0.30000000000000004`, and `CAST(… AS TEXT)`
+  writes it. (The grid later got a 15-digit display: spec 03, section 3.2.) This is the same for any REAL source (CSV files too). Users write `round(sum(x), 2)`.
 - `timestamptz` with the session time zone: SQLite date functions read the offset
   (`datetime('2026-03-08 18:30:00.123456+09:00')` → `2026-03-08 09:30:00`). But in a time zone with daylight
   saving time, text order is wrong around the change: with `America/Los_Angeles`, 08:30Z and 09:30Z are
@@ -192,10 +195,12 @@ Console limit 1,000 unless noted (`keep + 1` rows are read when the SQL has no l
 
 sqlparser 0.64 (PostgreSQL dialect), `cargo test --lib limit -- --nocapture`:
 
-- Detected: `LIMIT n`, `LIMIT n OFFSET m`, `OFFSET m LIMIT n`, `FETCH FIRST/NEXT n ROW(S) ONLY`, `WITH TIES`,
+- Detected: `LIMIT n`, `LIMIT n OFFSET m`, `OFFSET m LIMIT n`, `FETCH FIRST/NEXT n ROW(S) ONLY`,
   set operations (`… UNION ALL … LIMIT 5` → 5; a limit inside a parenthesized branch → none), CTEs,
   `(SELECT … LIMIT 5)`. Inner limits (subqueries, CTEs, LATERAL) are ignored.
 - `LIMIT ALL` and `LIMIT NULL` → no limit. `LIMIT $1` and `LIMIT 10 * 2` → "not a literal" → the default limit applies.
+- `FETCH FIRST n ROWS WITH TIES` → "not a literal" (changed after the review): the server can return more
+  than n rows, so n is not the row count.
 - PostgreSQL forms that parse: 32 of 34 tested (casts, JSON operators, `DISTINCT ON`, `FILTER`,
   `WITHIN GROUP`, `GROUPING SETS`, `TABLESAMPLE`, `WITH ORDINALITY`, dollar quotes, `E''`, `U&''`, …).
   Not parsed: `BETWEEN SYMMETRIC`, `xmlelement(name …)`, and `TABLE t`.
