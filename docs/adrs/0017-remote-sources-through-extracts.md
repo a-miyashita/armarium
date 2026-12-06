@@ -1,6 +1,6 @@
 # ADR-0017: Connect to remote databases, and use their data only through extracts
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 
 ## Context
@@ -48,6 +48,10 @@
 - SQLite keeps NULL and the value types. A CSV file cannot keep them (the scratch format has this limit:
   [04. Workspace](../specs/04-workspace.md), section 6.3).
 - Refresh writes a new file and replaces the old file atomically.
+- Local SQL reads an extract through a read-only `ATTACH` of its file, not a copy (M8-0: 0.1 ms instead of
+  8.7 s for 10 million rows, with the same query speed). The table in the file has the SQL name of the
+  extract, so local SQL uses the name without a schema. For the changes to the sandbox, see the amendment of
+  2026-12-06 in [ADR-0009](0009-sql-sandbox.md).
 
 ### 4. Row limits
 

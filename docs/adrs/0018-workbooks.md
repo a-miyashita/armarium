@@ -1,6 +1,6 @@
 # ADR-0018: Keep repeatable extract-and-combine jobs in workbook files
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 
 ## Context

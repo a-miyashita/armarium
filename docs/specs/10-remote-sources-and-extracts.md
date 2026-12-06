@@ -1,6 +1,6 @@
 # 10. Remote sources and extracts
 
-- Status: Draft (proposal; depends on [ADR-0017](../adrs/0017-remote-sources-through-extracts.md), which is Proposed)
+- Status: Draft (not implemented; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
 - Last updated: 2026-12-06
 
 ## 1. Overview
@@ -11,14 +11,13 @@ local files in local SQL. Editing remote data is not in the first version.
 
 Repeated jobs (for example, a monthly report) go into workbooks. See [11. Workbooks](11-workbooks.md).
 
-When ADR-0017 is accepted, these documents change:
+ADR-0017 was accepted on 2026-12-06. At that time, [01. Overview](01-overview.md) (section 3.2) and
+[ADR-0009](../adrs/0009-sql-sandbox.md) (an amendment) changed. These documents change with the M8 tasks
+([09. Roadmap](09-roadmap.md)), when the behavior is implemented:
 
-- [01. Overview](01-overview.md), section 3.2: remove "Connection to databases" from the out-of-scope list.
 - [03. UI](03-ui.md): the tree, the tabs, and the SQL editor change as in section 7 of this document.
 - [07. SQL](07-sql.md), section 4.1: a local SELECT keeps at most 1,000,000 rows in its result (section 6).
 - [04. Workspace](04-workspace.md), section 5.1: the new fields of section 3.2 and 5.2.
-- [ADR-0009](../adrs/0009-sql-sandbox.md): an "Amendments" entry for the read-only set and the reads through
-  workbook views (section 9, and [ADR-0018](../adrs/0018-workbooks.md), section 5).
 
 The spike M8-0 checked the open points of this document. See
 [`spikes/m8-0-postgres`](../../spikes/m8-0-postgres/README.md) for the code and the measurements.
@@ -158,8 +157,9 @@ The spike M8-0 checked the open points of this document. See
 - The status bar shows the progress: the number of rows so far.
 - The workspace lists an extract as a source with `"kind": "extract"`, its path, its SQL name, and its owner
   (a console, or a workbook path). The provenance is in the extract file.
-- When local SQL uses an extract, Armarium makes it readable in the session database. Copy or `ATTACH` is
-  open question 7.
+- Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
+  file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
+  the file too.
 
 ### 5.3 Types
 
@@ -322,5 +322,5 @@ These images come from the design discussion (2026-12-06). They show the intent,
 | 4 | Very large extracts (tens of millions of rows) | **Measured (M8-0)**: 10 million rows in 16.8 s at 85 MiB peak memory (section 5.2). The file is about 1 GB. Progress shows the number of rows. |
 | 5 | Cache of the remote schema for the tree and for completion | Load on expand. "Refresh schema" in the context menu. |
 | 6 | PostgreSQL client crate (`postgres` / `tokio-postgres`, TLS library) | **Decided (M8-0)**: `postgres` (synchronous), `tokio-postgres-rustls`, rustls with the `ring` provider (builds without cmake or NASM). rustls marks `ring` as deprecated (no post-quantum key exchange): check `aws-lc-rs` on the Windows CI in M8-2. Text format through `DECLARE CURSOR` and `FETCH` (section 3.3). |
-| 7 | How local SQL reads an extract: copy into the session database, or `ATTACH` the extract file | Open (M8-4). M8-0, 10 million rows: copy 8.7 s and double disk use; `ATTACH` 0.1 ms, same query speed, and a read-only attach refuses writes by itself. `ATTACH` needs: a change of `SQLITE_LIMIT_ATTACHED` (0 today) for the internal SQL only, the authorizer to allow reads in the attached database, the table in the file to have the SQL name of the extract, and a build with `SQLITE_MAX_ATTACHED=125` (the default is 10). Proposal: `ATTACH`. |
+| 7 | How local SQL reads an extract: copy into the session database, or `ATTACH` the extract file | **Decided (2026-12-06)**: read-only `ATTACH` (section 5.2). M8-0, 10 million rows: copy 8.7 s and double disk use; `ATTACH` 0.1 ms with the same query speed. The sandbox changes are in the amendment of 2026-12-06 of [ADR-0009](../adrs/0009-sql-sandbox.md). |
 | 8 | Grid display of REAL values (`0.30000000000000004`) | Open. This is not only for extracts. A display with at most 15 significant digits would hide the noise. Decide separately from M8. |

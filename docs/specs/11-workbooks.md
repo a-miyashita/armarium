@@ -1,6 +1,6 @@
 # 11. Workbooks
 
-- Status: Draft (proposal; depends on [ADR-0018](../adrs/0018-workbooks.md), which is Proposed)
+- Status: Draft (not implemented; [ADR-0018](../adrs/0018-workbooks.md) is Accepted)
 - Last updated: 2026-12-06
 
 ## 1. Overview
