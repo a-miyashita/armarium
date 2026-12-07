@@ -7,7 +7,8 @@ use crate::AppState;
 use armarium_core::engine::{AddSourceResult, CompletionTable};
 use armarium_core::error::ErrorPayload;
 use armarium_core::model::*;
-use armarium_core::sql::{SqlOptions, SqlRun};
+use armarium_core::secrets::Secret;
+use armarium_core::sql::{SqlOptions, SqlRun, LOCAL_ROW_LIMIT};
 use armarium_core::{CoreError, Engine};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -242,6 +243,7 @@ pub async fn run_sql(
             &SqlOptions {
                 read_only: false,
                 allow_no_undo,
+                row_limit: Some(LOCAL_ROW_LIMIT),
             },
         ))
     })
@@ -282,6 +284,127 @@ pub async fn check_external_changes(state: State<'_, AppState>) -> CmdResult<Vec
 #[tauri::command]
 pub async fn diff_table(state: State<'_, AppState>, table_id: TableId) -> CmdResult<TableDiff> {
     blocking(&state, move |e| e.diff_table(table_id, 100)).await
+}
+
+// ----- Connections and extracts (10. Remote sources and extracts) -----
+
+#[tauri::command]
+pub async fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<ConnectionInfo>> {
+    blocking(&state, |e| e.list_connections()).await
+}
+
+#[tauri::command]
+pub async fn add_connection(
+    state: State<'_, AppState>,
+    settings: ConnectionSettings,
+    password: Option<String>,
+) -> CmdResult<ConnectionInfo> {
+    let password = password.map(Secret::new);
+    blocking(&state, move |e| e.add_connection(settings, password)).await
+}
+
+/// `password: null` keeps the stored password.
+#[tauri::command]
+pub async fn update_connection(
+    state: State<'_, AppState>,
+    connection_id: String,
+    settings: ConnectionSettings,
+    password: Option<String>,
+) -> CmdResult<ConnectionInfo> {
+    let password = password.map(Secret::new);
+    blocking(&state, move |e| {
+        e.update_connection(&connection_id, settings, password)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_connection(state: State<'_, AppState>, connection_id: String) -> CmdResult<()> {
+    blocking(&state, move |e| e.remove_connection(&connection_id)).await
+}
+
+/// Connects with settings that are not saved yet. Returns the version of the server.
+#[tauri::command]
+pub async fn test_connection(
+    state: State<'_, AppState>,
+    connection_id: Option<String>,
+    settings: ConnectionSettings,
+    password: Option<String>,
+) -> CmdResult<String> {
+    let password = password.map(Secret::new);
+    blocking(&state, move |e| {
+        e.test_connection(connection_id.as_deref(), &settings, password)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_schemas(
+    state: State<'_, AppState>,
+    connection_id: String,
+    refresh: bool,
+) -> CmdResult<Vec<RemoteSchema>> {
+    blocking(&state, move |e| e.remote_schemas(&connection_id, refresh)).await
+}
+
+#[tauri::command]
+pub async fn run_remote(
+    state: State<'_, AppState>,
+    request: RemoteRun,
+) -> CmdResult<ExtractResult> {
+    blocking(&state, move |e| e.run_remote(&request)).await
+}
+
+#[tauri::command]
+pub async fn refresh_extract(
+    state: State<'_, AppState>,
+    source_id: String,
+    run_id: String,
+    all_rows: bool,
+) -> CmdResult<ExtractResult> {
+    blocking(&state, move |e| {
+        e.refresh_extract(&source_id, &run_id, all_rows)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn count_remote_rows(
+    state: State<'_, AppState>,
+    source_id: String,
+    run_id: String,
+) -> CmdResult<u64> {
+    blocking(&state, move |e| e.count_remote_rows(&source_id, &run_id)).await
+}
+
+#[tauri::command]
+pub async fn cancel_remote(state: State<'_, AppState>, run_id: String) -> CmdResult<()> {
+    blocking(&state, move |e| {
+        e.cancel_remote(&run_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn duplicate_as_scratch(
+    state: State<'_, AppState>,
+    table_id: TableId,
+) -> CmdResult<ScratchInfo> {
+    blocking(&state, move |e| e.duplicate_as_scratch(table_id)).await
+}
+
+#[tauri::command]
+pub async fn keep_extract(
+    state: State<'_, AppState>,
+    source_id: String,
+    name: String,
+    console_id: String,
+) -> CmdResult<()> {
+    blocking(&state, move |e| {
+        e.keep_extract(&source_id, &name, &console_id)
+    })
+    .await
 }
 
 /// Shows the file in Explorer (`explorer /select,`).

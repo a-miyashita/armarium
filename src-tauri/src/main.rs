@@ -81,6 +81,22 @@ fn start_scratch_tasks(engine: Arc<Engine>) {
     });
 }
 
+/// Deletes unused extract files at start, and closes remote sessions that nobody uses.
+fn start_remote_tasks(engine: Arc<Engine>) {
+    const MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+    std::thread::spawn(move || {
+        match engine.cleanup_extracts() {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("deleted {n} unused extract files"),
+            Err(e) => tracing::warn!("cannot clean up the extract directory: {e}"),
+        }
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            engine.close_idle_sessions(MAX_IDLE);
+        }
+    });
+}
+
 fn main() {
     let _log_guard = init_logs();
     tauri::Builder::default()
@@ -94,6 +110,7 @@ fn main() {
             let engine = Arc::new(Engine::new(EngineConfig::default(), sink)?);
             watcher::start(engine.clone(), trigger);
             start_scratch_tasks(engine.clone());
+            start_remote_tasks(engine.clone());
             app.manage(AppState { engine });
             Ok(())
         })
@@ -128,6 +145,18 @@ fn main() {
             commands::dirty_tables,
             commands::check_external_changes,
             commands::diff_table,
+            commands::list_connections,
+            commands::add_connection,
+            commands::update_connection,
+            commands::remove_connection,
+            commands::test_connection,
+            commands::remote_schemas,
+            commands::run_remote,
+            commands::refresh_extract,
+            commands::count_remote_rows,
+            commands::cancel_remote,
+            commands::duplicate_as_scratch,
+            commands::keep_extract,
             commands::show_in_explorer,
             commands::load_ui_state,
             commands::save_ui_state,

@@ -512,7 +512,7 @@ impl Armarium {
         let r = self
             .blocking(move |e, o| {
                 let run = e.with_timeout(Some(o.timeout), |e| {
-                    Ok(e.run_sql(&args.sql, &SqlOptions { read_only: false, allow_no_undo: true }))
+                    Ok(e.run_sql(&args.sql, &SqlOptions { allow_no_undo: true, ..Default::default() }))
                 })?;
                 let mut out = Vec::new();
                 for res in &run.results {

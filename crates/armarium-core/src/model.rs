@@ -664,6 +664,8 @@ pub enum StatementResult {
         #[ts(type = "number")]
         row_count: u64,
         elapsed_ms: u32,
+        /// The result stopped at the row limit for local SQL. More rows exist.
+        truncated: bool,
         /// The truncated extracts that the statement reads (SQL names). The result can be wrong.
         truncated_extracts: Vec<String>,
     },

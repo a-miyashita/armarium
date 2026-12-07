@@ -40,6 +40,24 @@ impl Session for Fake {
         cancel: &AtomicBool,
         sink: &mut dyn RowSink,
     ) -> Result<Fetched> {
+        // `SELECT 1 AS rows_N` gives N rows: SQL that the limit code understands.
+        let limit = sql.contains("LIMIT");
+        let short;
+        let mut sql = sql;
+        if let Some((_, n)) = sql.split_once("rows_") {
+            let n: String = n.chars().take_while(|c| c.is_ascii_digit()).collect();
+            short = format!("rows {n}");
+            if sql.starts_with("SELECT count(*)") {
+                assert!(!limit && !sql.contains(';'));
+                sink.columns(&[])?;
+                sink.rows(vec![vec![CellValue::Integer(n.parse().unwrap())]])?;
+                return Ok(Fetched {
+                    rows: 1,
+                    truncated: false,
+                });
+            }
+            sql = &short;
+        }
         let (verb, n) = sql.split_once(' ').unwrap_or((sql, "0"));
         let n: u64 = n.parse().unwrap();
         sink.columns(&[RemoteColumn {
@@ -216,21 +234,23 @@ fn a_run_makes_an_extract_and_the_next_run_replaces_it() {
 #[test]
 fn refresh_uses_the_sql_and_the_limit_again() {
     let e = env();
-    let a = e.run("rows 3000", "orders", "k1").unwrap();
+    let a = e.run("SELECT 1 AS rows_3000", "orders", "k1").unwrap();
     e.engine.rename_table(a.table_id, "renamed").unwrap();
-    let r = e.engine.refresh_extract(&a.source_id, "r1", None).unwrap();
+    let r = e.engine.refresh_extract(&a.source_id, "r1", false).unwrap();
     assert_eq!(
         (r.rows, r.truncated, r.sql_name.as_str()),
         (1000, true, "renamed")
     );
     // "Extract all rows"
-    let r = e
-        .engine
-        .refresh_extract(&a.source_id, "r2", Some(None))
-        .unwrap();
+    let r = e.engine.refresh_extract(&a.source_id, "r2", true).unwrap();
     assert_eq!((r.rows, r.truncated), (3000, false));
     assert_eq!(e.count("renamed"), "3000");
     assert_eq!(e.files().len(), 1);
+    assert_eq!(e.engine.count_remote_rows(&a.source_id, "c").unwrap(), 3000);
+    // SQL that Armarium does not understand: it does not guess.
+    let x = e.run("rows 5", "x", "k1").unwrap();
+    let r = e.engine.refresh_extract(&x.source_id, "r3", true);
+    assert_eq!(r.unwrap_err().code(), "INVALID_ARGUMENT");
 }
 
 #[test]
@@ -382,7 +402,7 @@ fn sessions_follow_the_settings() {
     let a = e.run("rows 5", "orders", "k1").unwrap();
     e.engine.remove_connection(&e.connection).unwrap();
     assert_eq!(e.count("orders"), "5");
-    let r = e.engine.refresh_extract(&a.source_id, "r", None);
+    let r = e.engine.refresh_extract(&a.source_id, "r", false);
     assert_eq!(r.unwrap_err().code(), "NOT_FOUND");
 }
 
@@ -447,4 +467,15 @@ fn extracts_from_a_real_server() {
     t.join().unwrap();
     assert_eq!(engine.list_sources().unwrap()[0].tables[0].sql_name, "big");
     assert!(run("SELECT 1 AS a", None).is_ok());
+
+    // "Count rows" and "Extract all rows" remove the LIMIT of a peek.
+    let r = run(
+        "SELECT * FROM generate_series(1, 2500) g LIMIT 1000;",
+        Some(1000),
+    )
+    .unwrap();
+    assert_eq!((r.rows, r.truncated), (1000, true));
+    assert_eq!(engine.count_remote_rows(&r.source_id, "c").unwrap(), 2500);
+    let r = engine.refresh_extract(&r.source_id, "r", true).unwrap();
+    assert_eq!((r.rows, r.truncated), (2500, false));
 }

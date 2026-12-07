@@ -78,6 +78,41 @@ pub fn sorts_without_limit(sql: &str) -> bool {
     }
 }
 
+/// The query without its top-level limit, for "Extract all rows" and "Count rows". An `OFFSET` stays.
+///
+/// The result is a new text from the syntax tree. Armarium parses it again, so that an error of the
+/// printer cannot change the meaning. `None`: Armarium does not understand the query.
+pub fn without_limit(sql: &str) -> Option<String> {
+    let dialect = PostgreSqlDialect {};
+    let mut stmts = Parser::parse_sql(&dialect, sql).ok()?;
+    let [Statement::Query(q)] = stmts.as_mut_slice() else {
+        return None;
+    };
+    if query_limit(q) == TopLimit::None {
+        return Some(sql.to_string());
+    }
+    remove_limit(q);
+    let text = stmts[0].to_string();
+    (Parser::parse_sql(&dialect, &text).ok()? == stmts).then_some(text)
+}
+
+fn remove_limit(q: &mut Query) {
+    q.fetch = None;
+    match &mut q.limit_clause {
+        Some(LimitClause::LimitOffset { limit, offset, .. }) => {
+            *limit = None;
+            if offset.is_none() {
+                q.limit_clause = None;
+            }
+        }
+        // `LIMIT 10, 20` is not PostgreSQL. The server refuses it.
+        Some(LimitClause::OffsetCommaLimit { .. }) | None => {}
+    }
+    if let SetExpr::Query(inner) = q.body.as_mut() {
+        remove_limit(inner);
+    }
+}
+
 /// How many rows to read, and how to decide "truncated".
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Plan {
@@ -265,6 +300,26 @@ mod tests {
             "SELECT * FROM (SELECT * FROM t ORDER BY a) s"
         ));
         assert!(!sorts_without_limit("not sql"));
+    }
+
+    #[test]
+    fn removes_the_top_level_limit() {
+        let check = |sql: &str, want: &str| {
+            assert_eq!(without_limit(sql).as_deref(), Some(want), "{sql}");
+        };
+        check(
+            "SELECT * FROM public.orders LIMIT 1000;",
+            "SELECT * FROM public.orders",
+        );
+        check(
+            "SELECT a FROM (SELECT a FROM t LIMIT 5) s ORDER BY a OFFSET 3 LIMIT 9",
+            "SELECT a FROM (SELECT a FROM t LIMIT 5) s ORDER BY a OFFSET 3",
+        );
+        check("SELECT a FROM t FETCH FIRST 7 ROWS ONLY", "SELECT a FROM t");
+        check("(SELECT a FROM t LIMIT 5)", "(SELECT a FROM t)");
+        // Without a limit, the text stays.
+        check("SELECT a -- x\nFROM t", "SELECT a -- x\nFROM t");
+        assert_eq!(without_limit("not sql"), Option::None);
     }
 
     #[test]

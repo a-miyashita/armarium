@@ -15,7 +15,12 @@ pub struct SqlOptions {
     pub read_only: bool,
     /// Commit a DML statement although its change is larger than the undo limit.
     pub allow_no_undo: bool,
+    /// The largest number of rows in a result of a query without a top-level `LIMIT`. `None`: no limit.
+    pub row_limit: Option<u64>,
 }
+
+/// The row limit of the GUI for local SQL (07. SQL, section 4.1).
+pub const LOCAL_ROW_LIMIT: u64 = 1_000_000;
 
 /// The results of a run. Armarium stops at the first error.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -139,9 +144,30 @@ fn preload(inner: &mut Inner, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// An identifier or a keyword in SQL text.
+struct Word {
+    text: String,
+    quoted: bool,
+    /// The number of open parentheses before the word.
+    depth: u32,
+}
+
 /// Identifiers in SQL text (plain and quoted), without strings and comments.
 pub fn identifiers(text: &str) -> Vec<String> {
+    words(text).into_iter().map(|w| w.text).collect()
+}
+
+/// True if the query has a `LIMIT` of its own. `LIMIT` is a reserved word in SQLite, and a `LIMIT`
+/// outside of parentheses always belongs to the whole query.
+fn has_top_level_limit(sql: &str) -> bool {
+    words(sql)
+        .iter()
+        .any(|w| w.depth == 0 && !w.quoted && w.text.eq_ignore_ascii_case("limit"))
+}
+
+fn words(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
+    let mut depth = 0u32;
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -186,7 +212,11 @@ pub fn identifiers(text: &str) -> Vec<String> {
                 i += 1;
             }
             i += 1;
-            out.push(s);
+            out.push(Word {
+                text: s,
+                quoted: true,
+                depth,
+            });
         } else if c.is_alphabetic() || c == '_' {
             let mut s = String::new();
             while i < chars.len()
@@ -195,8 +225,17 @@ pub fn identifiers(text: &str) -> Vec<String> {
                 s.push(chars[i]);
                 i += 1;
             }
-            out.push(s);
+            out.push(Word {
+                text: s,
+                quoted: false,
+                depth,
+            });
         } else {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
             i += 1;
         }
     }
@@ -527,7 +566,11 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             ));
         }
         let id = inner.alloc_view_id();
-        let total = if p.explain {
+        // One more row than the limit shows that the result is not complete.
+        let limit = opts
+            .row_limit
+            .filter(|_| !p.explain && !has_top_level_limit(sql));
+        let mut total = if p.explain {
             materialize(inner, sql, true, id, p.names.len())?.0
         } else {
             let table = create_result_table(inner, id, p.names.len())?;
@@ -539,7 +582,8 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             let st = inner
                 .conn
                 .prepare(&format!(
-                    "INSERT INTO \"{table}\" SELECT * FROM (\n{sql}\n)"
+                    "INSERT INTO \"{table}\" SELECT * FROM (\n{sql}\n){}",
+                    limit.map_or(String::new(), |n| format!(" LIMIT {}", n + 1))
                 ))
                 .map_err(CoreError::from);
             inner.sandbox.end();
@@ -555,6 +599,14 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             }
         };
         let table = crate::engine::result_table_name(id);
+        let truncated = limit.is_some_and(|n| total > n);
+        if truncated {
+            total -= 1;
+            inner.conn.execute(
+                &format!("DELETE FROM \"{table}\" WHERE rowid > ?1"),
+                [total as i64],
+            )?;
+        }
         let types = result_types(inner, &table, &p.origin_types)?;
         let columns = result_columns(&p.names, &types);
         inner.register_result(id, columns.clone(), total);
@@ -564,6 +616,7 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             columns,
             row_count: total,
             elapsed_ms: 0,
+            truncated,
             truncated_extracts: p.truncated_extracts,
         });
     }

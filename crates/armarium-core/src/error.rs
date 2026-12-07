@@ -92,6 +92,10 @@ impl CoreError {
         ErrorPayload {
             code: self.code().to_string(),
             message: self.to_string(),
+            position: match self {
+                CoreError::Remote { position, .. } => *position,
+                _ => None,
+            },
         }
     }
 
@@ -139,4 +143,6 @@ impl From<rusqlite::Error> for CoreError {
 pub struct ErrorPayload {
     pub code: String,
     pub message: String,
+    /// Only for an error of a remote server: the character (from 1) in the SQL text.
+    pub position: Option<u32>,
 }

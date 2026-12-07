@@ -125,6 +125,32 @@ impl RowSink for FileSink<'_> {
     }
 }
 
+/// Keeps the number of a `SELECT count(*)`.
+#[derive(Default)]
+struct CountSink(Option<u64>);
+
+impl RowSink for CountSink {
+    fn columns(&mut self, _: &[RemoteColumn]) -> Result<()> {
+        Ok(())
+    }
+
+    fn rows(&mut self, batch: extract::Batch) -> Result<()> {
+        if let Some(CellValue::Integer(n)) = batch.first().and_then(|r| r.first()) {
+            self.0 = u64::try_from(*n).ok();
+        }
+        Ok(())
+    }
+}
+
+fn remove_limit(sql: &str) -> Result<String> {
+    limit::without_limit(sql).ok_or_else(|| {
+        CoreError::InvalidArgument(
+            "Armarium cannot remove the limit of this SQL. Change the SQL in the source console"
+                .into(),
+        )
+    })
+}
+
 /// Where the new file of an extract goes.
 struct Target {
     id: SourceId,
@@ -230,13 +256,13 @@ impl Engine {
         self.fetch_extract(req, target, true)
     }
 
-    /// Runs the SQL of an extract again and replaces its rows. `row_limit: None` uses the limit of the
-    /// last run. `Some(None)` is "Extract all rows".
+    /// Runs the SQL of an extract again and replaces its rows. `all_rows` ("Extract all rows") removes
+    /// the limit of the SQL and the row limit. Otherwise the limit of the last run applies.
     pub fn refresh_extract(
         &self,
         source: &str,
         run_id: &str,
-        row_limit: Option<Option<u64>>,
+        all_rows: bool,
     ) -> Result<ExtractResult> {
         let (req, target) = self.run(|i| {
             i.ws.reload_if_changed()?;
@@ -244,12 +270,17 @@ impl Engine {
             let s = i.ws.source(source)?.clone();
             let p = i.provenance(source)?;
             let name = s.sql_name.clone().unwrap_or_default();
+            let (sql, row_limit) = if all_rows {
+                (remove_limit(&p.sql)?, None)
+            } else {
+                (p.sql, p.row_limit)
+            };
             let req = RemoteRun {
                 run_id: run_id.to_string(),
                 connection_id: p.connection_id,
-                sql: p.sql,
+                sql,
                 extract_name: name.clone(),
-                row_limit: row_limit.unwrap_or(p.row_limit),
+                row_limit,
                 owner: s
                     .owner
                     .clone()
@@ -264,6 +295,32 @@ impl Engine {
             Ok((req, target))
         })?;
         self.fetch_extract(&req, target, false)
+    }
+
+    /// Counts the rows that the SQL of an extract has on the server without its limit.
+    pub fn count_remote_rows(&self, source: &str, run_id: &str) -> Result<u64> {
+        let p = self.run(|i| {
+            i.ws.reload_if_changed()?;
+            i.sync_tables();
+            i.provenance(source)
+        })?;
+        let sql = remove_limit(&p.sql)?;
+        // A semicolon is not valid in a subquery. A comment at the end needs the line break.
+        let inner = sql.trim_end().trim_end_matches(';');
+        let sql = format!("SELECT count(*) FROM (\n{inner}\n) AS q");
+        let guard = self.remote.start(run_id)?;
+        let settings = self.connection_settings(&p.connection_id)?;
+        let mut sink = CountSink::default();
+        self.query(
+            &p.connection_id,
+            &settings,
+            &sql,
+            None,
+            &guard.run,
+            &mut sink,
+        )?;
+        sink.0
+            .ok_or_else(|| CoreError::Internal("the server gave no number".into()))
     }
 
     fn fetch_extract(&self, req: &RemoteRun, t: Target, create: bool) -> Result<ExtractResult> {
@@ -305,8 +362,6 @@ impl Engine {
         run: &Run,
         progress: &dyn Fn(u64),
     ) -> Result<(NewFile, Fetched)> {
-        let mut session = self.open_session(&req.connection_id, settings)?;
-        *lock(&run.handle) = Some(session.cancel_handle());
         let mut sink = FileSink {
             open: &|columns| ExtractWriter::create(&t.dir, &t.id, t.generation, &t.name, columns),
             writer: None,
@@ -314,14 +369,8 @@ impl Engine {
             progress,
         };
         let fetched_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let plan = limit::plan(&req.sql, req.row_limit);
-        let r = session.query(&req.sql, plan, &run.cancel, &mut sink);
-        *lock(&run.handle) = None;
-        // A late cancel request could stop the next query of the session, so do not use it again.
-        if !run.cancel.load(Ordering::SeqCst) {
-            self.keep_session(&req.connection_id, settings.clone(), session);
-        }
-        let fetched = r?;
+        let id = &req.connection_id;
+        let fetched = self.query(id, settings, &req.sql, req.row_limit, run, &mut sink)?;
         let writer = sink
             .writer
             .ok_or_else(|| CoreError::Internal("the query gave no columns".into()))?;
@@ -338,6 +387,28 @@ impl Engine {
             return Err(CoreError::Cancelled);
         }
         Ok((file, fetched))
+    }
+
+    /// Runs a query on a session of the connection. `cancel_remote` can stop it.
+    fn query(
+        &self,
+        connection: &str,
+        settings: &ConnectionSettings,
+        sql: &str,
+        row_limit: Option<u64>,
+        run: &Run,
+        sink: &mut dyn RowSink,
+    ) -> Result<Fetched> {
+        tracing::debug!(connection = %settings.name, %sql, "remote query");
+        let mut session = self.open_session(connection, settings)?;
+        *lock(&run.handle) = Some(session.cancel_handle());
+        let r = session.query(sql, limit::plan(sql, row_limit), &run.cancel, sink);
+        *lock(&run.handle) = None;
+        // A late cancel request could stop the next query of the session, so do not use it again.
+        if !run.cancel.load(Ordering::SeqCst) {
+            self.keep_session(connection, settings.clone(), session);
+        }
+        r
     }
 
     /// Cancels a remote run. The old extract stays. Does nothing if the run ended.
