@@ -1,17 +1,59 @@
 // Application state (Zustand).
 import { create } from "zustand";
+import type { ConnectionInfo } from "./bindings/ConnectionInfo";
+import type { ExtractResult } from "./bindings/ExtractResult";
+import type { RemoteSchema } from "./bindings/RemoteSchema";
 import type { SourceInfo } from "./bindings/SourceInfo";
 import type { StatementResult } from "./bindings/StatementResult";
+import type { TableInfo } from "./bindings/TableInfo";
 import type { TableMeta } from "./bindings/TableMeta";
 import type { ViewSpec } from "./bindings/ViewSpec";
-import type { SqlError } from "./bindings/SqlError";
+import { nextNumber, type Console } from "./lib/consoles";
 
 export interface TableTab {
+  kind: "table";
   tableId: number;
   viewId: number | null;
   viewSpec: ViewSpec | null;
   viewTotal: number | null;
 }
+
+export interface ConsoleTab {
+  kind: "console";
+  consoleId: string;
+}
+
+export type Tab = TableTab | ConsoleTab;
+
+export const tableKey = (tableId: number) => `t${tableId}`;
+export const consoleKey = (consoleId: string) => `c${consoleId}`;
+export const tabKey = (t: Tab) => (t.kind === "table" ? tableKey(t.tableId) : consoleKey(t.consoleId));
+
+/** What a console shows below its editor. Not saved. */
+export interface ConsoleRun {
+  running: boolean;
+  /** The ID of a remote run, for the cancel. */
+  runId: string | null;
+  error: string | null;
+  /** The results of a local console. */
+  results: StatementResult[];
+  activeResult: number | null;
+  /** The result of a remote console, and the time of the run. */
+  extract: { result: ExtractResult; at: number } | null;
+}
+
+export const EMPTY_RUN: ConsoleRun = { running: false, runId: null, error: null, results: [], activeResult: null, extract: null };
+
+/** The schemas of a connection in the tree. */
+export type SchemaState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; schemas: RemoteSchema[] };
+
+/** An entry of the query history. `connectionId: null` is Local. */
+export interface HistoryEntry {
+  connectionId: string | null;
+  sql: string;
+}
+
+const HISTORY_SIZE = 100;
 
 export interface Settings {
   language: string;
@@ -22,8 +64,8 @@ export interface Settings {
 export interface Layout {
   leftWidth: number;
   leftCollapsed: boolean;
-  sqlHeight: number;
-  sqlVisible: boolean;
+  /** The height of the SQL editor in a console. */
+  editorHeight: number;
 }
 
 export interface DialogButton {
@@ -44,81 +86,111 @@ export interface DialogRequest {
 export interface State {
   sources: SourceInfo[];
   metas: Record<number, TableMeta>;
-  tabs: TableTab[];
-  activeTable: number | null;
+  tabs: Tab[];
+  /** The key of the active tab (`tabKey`). */
+  active: string | null;
+  connections: ConnectionInfo[];
+  schemas: Record<string, SchemaState>;
+  consoles: Console[];
+  runs: Record<string, ConsoleRun>;
+  /** The console that was active last, for each data source (`connectionId ?? "local"`). */
+  lastConsole: Record<string, string>;
+  /** Running work on an extract (refresh or count), by source ID. The value is the run ID. */
+  extractJobs: Record<string, string>;
+  /** The connection dialog: `{ id: null }` makes a new connection. */
+  connectionDialog: { id: string | null } | null;
   settings: Settings;
   layout: Layout;
-  sqlText: string;
-  history: string[];
-  results: StatementResult[];
-  sqlError: SqlError | null;
-  activeResult: number | null;
-  running: boolean;
+  history: HistoryEntry[];
   selectionCount: number;
   /** Incremented when a table changes, so that the grid fetches again. */
   versions: Record<number, number>;
   dialogs: DialogRequest[];
   message: { kind: "error" | "info"; text: string; action?: { label: string; run: () => void } } | null;
-  progress: { task: string; done: number; total: number | null } | null;
-  modal: string | null;
+  /** Long operations, by task name. */
+  progress: Record<string, { done: number; total: number | null }>;
 
   set: (patch: Partial<State>) => void;
   setMeta: (meta: TableMeta) => void;
   bump: (tableId: number) => void;
   openTab: (tableId: number) => void;
-  closeTab: (tableId: number) => void;
+  activate: (key: string) => void;
+  closeTab: (key: string) => void;
+  addConsole: (c: Omit<Console, "number">) => void;
+  updateConsole: (id: string, patch: Partial<Console>) => void;
+  patchRun: (id: string, patch: Partial<ConsoleRun>) => void;
   updateTab: (tableId: number, patch: Partial<TableTab>) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setLayout: (patch: Partial<Layout>) => void;
-  addHistory: (sql: string) => void;
+  addHistory: (connectionId: string | null, sql: string) => void;
 }
 
-export const useStore = create<State>((set) => ({
+export const useStore = create<State>((set, get) => ({
   sources: [],
   metas: {},
   tabs: [],
-  activeTable: null,
+  active: null,
+  connections: [],
+  schemas: {},
+  consoles: [],
+  runs: {},
+  lastConsole: {},
+  extractJobs: {},
+  connectionDialog: null,
   settings: { language: "en", theme: "system", nullDisplay: "empty" },
-  layout: { leftWidth: 260, leftCollapsed: false, sqlHeight: 260, sqlVisible: true },
-  sqlText: "",
+  layout: { leftWidth: 260, leftCollapsed: false, editorHeight: 220 },
   history: [],
-  results: [],
-  sqlError: null,
-  activeResult: null,
-  running: false,
   selectionCount: 0,
   versions: {},
   dialogs: [],
   message: null,
-  progress: null,
-  modal: null,
+  progress: {},
 
   set: (patch) => set(patch),
   setMeta: (meta) => set((s) => ({ metas: { ...s.metas, [meta.id]: meta } })),
   bump: (tableId) => set((s) => ({ versions: { ...s.versions, [tableId]: (s.versions[tableId] ?? 0) + 1 } })),
   openTab: (tableId) =>
     set((s) => ({
-      tabs: s.tabs.some((t) => t.tableId === tableId)
+      tabs: s.tabs.some((t) => tabKey(t) === tableKey(tableId))
         ? s.tabs
-        : [...s.tabs, { tableId, viewId: null, viewSpec: null, viewTotal: null }],
-      activeTable: tableId,
+        : [...s.tabs, { kind: "table", tableId, viewId: null, viewSpec: null, viewTotal: null }],
+      active: tableKey(tableId),
     })),
-  closeTab: (tableId) =>
+  activate: (key) =>
     set((s) => {
-      const i = s.tabs.findIndex((t) => t.tableId === tableId);
-      const tabs = s.tabs.filter((t) => t.tableId !== tableId);
-      let active = s.activeTable;
-      if (active === tableId) {
-        active = tabs.length ? tabs[Math.max(0, i - 1)].tableId : null;
-      }
-      return { tabs, activeTable: active };
+      const c = s.consoles.find((x) => consoleKey(x.id) === key);
+      return { active: key, ...(c && { lastConsole: { ...s.lastConsole, [c.connectionId ?? "local"]: c.id } }) };
     }),
+  closeTab: (key) =>
+    set((s) => {
+      const i = s.tabs.findIndex((t) => tabKey(t) === key);
+      const tabs = s.tabs.filter((t) => tabKey(t) !== key);
+      const next = tabs[Math.max(0, i - 1)];
+      return {
+        tabs,
+        consoles: s.consoles.filter((c) => consoleKey(c.id) !== key),
+        active: s.active !== key ? s.active : next ? tabKey(next) : null,
+      };
+    }),
+  addConsole: (c) => {
+    set((s) => ({
+      consoles: [...s.consoles, { ...c, number: nextNumber(s.consoles, c.connectionId) }],
+      tabs: [...s.tabs, { kind: "console", consoleId: c.id }],
+    }));
+    get().activate(consoleKey(c.id));
+  },
+  updateConsole: (id, patch) => set((s) => ({ consoles: s.consoles.map((c) => (c.id === id ? { ...c, ...patch } : c)) })),
+  patchRun: (id, patch) => set((s) => ({ runs: { ...s.runs, [id]: { ...(s.runs[id] ?? EMPTY_RUN), ...patch } } })),
   updateTab: (tableId, patch) =>
-    set((s) => ({ tabs: s.tabs.map((t) => (t.tableId === tableId ? { ...t, ...patch } : t)) })),
+    set((s) => ({ tabs: s.tabs.map((t) => (t.kind === "table" && t.tableId === tableId ? { ...t, ...patch } : t)) })),
   setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
   setLayout: (patch) => set((s) => ({ layout: { ...s.layout, ...patch } })),
-  addHistory: (sql) =>
-    set((s) => ({ history: [sql, ...s.history.filter((h) => h !== sql)].slice(0, 100) })),
+  addHistory: (connectionId, sql) =>
+    set((s) => {
+      const same = (h: HistoryEntry) => h.connectionId === connectionId;
+      const own = [{ connectionId, sql }, ...s.history.filter((h) => same(h) && h.sql !== sql)].slice(0, HISTORY_SIZE);
+      return { history: [...own, ...s.history.filter((h) => !same(h))] };
+    }),
 }));
 
 /** Shows a modal dialog and waits for the answer. */
@@ -167,4 +239,26 @@ export function findTable(sources: SourceInfo[], tableId: number) {
     if (t) return { source: s, table: t };
   }
   return undefined;
+}
+
+/** The name of a table for tabs and messages. The file name of an extract means nothing to the user. */
+export function tableLabel(found: { source: SourceInfo; table: TableInfo }): string {
+  const { source, table } = found;
+  if (source.extract) return table.sqlName;
+  return table.sheet ? `${source.fileName} / ${table.sheet}` : source.fileName;
+}
+
+/** The table of the active tab, or null if a console is active. */
+export function activeTableId(s: State): number | null {
+  const tab = s.tabs.find((t) => tabKey(t) === s.active);
+  return tab?.kind === "table" ? tab.tableId : null;
+}
+
+/** The tab of a table, if it is open. */
+export function tableTab(s: State, tableId: number): TableTab | undefined {
+  return s.tabs.find((t): t is TableTab => t.kind === "table" && t.tableId === tableId);
+}
+
+export function connectionName(connections: ConnectionInfo[], id: string): string {
+  return connections.find((c) => c.id === id)?.settings.name ?? "?";
 }

@@ -2,12 +2,17 @@
 // The types come from Rust through ts-rs (src/bindings).
 import { invoke } from "@tauri-apps/api/core";
 import type { AddSourceResult } from "./bindings/AddSourceResult";
+import type { ConnectionInfo } from "./bindings/ConnectionInfo";
+import type { ConnectionSettings } from "./bindings/ConnectionSettings";
 import type { CompletionTable } from "./bindings/CompletionTable";
 import type { EditOp } from "./bindings/EditOp";
 import type { EditResult } from "./bindings/EditResult";
 import type { ErrorPayload } from "./bindings/ErrorPayload";
 import type { ExportFormat } from "./bindings/ExportFormat";
+import type { ExtractResult } from "./bindings/ExtractResult";
 import type { ReadOptions } from "./bindings/ReadOptions";
+import type { RemoteRun } from "./bindings/RemoteRun";
+import type { RemoteSchema } from "./bindings/RemoteSchema";
 import type { RowPage } from "./bindings/RowPage";
 import type { ScratchInfo } from "./bindings/ScratchInfo";
 import type { SourceInfo } from "./bindings/SourceInfo";
@@ -20,9 +25,12 @@ import type { ViewSpec } from "./bindings/ViewSpec";
 /** An error from the core, with a stable code (02. Architecture, section 7). */
 export class CoreError extends Error {
   code: string;
+  /** Only for an error of a remote server: the character (from 1) in the SQL text. */
+  position: number | null;
   constructor(payload: ErrorPayload) {
     super(payload.message);
     this.code = payload.code;
+    this.position = payload.position;
   }
 }
 
@@ -33,7 +41,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
     if (e && typeof e === "object" && "code" in e && "message" in e) {
       throw new CoreError(e as ErrorPayload);
     }
-    throw new CoreError({ code: "INTERNAL", message: String(e) });
+    throw new CoreError({ code: "INTERNAL", message: String(e), position: null });
   }
 }
 
@@ -75,6 +83,26 @@ export const api = {
   dirtyTables: () => call<TableInfo[]>("dirty_tables"),
   checkExternalChanges: () => call<number[]>("check_external_changes"),
   diffTable: (tableId: number) => call<TableDiff>("diff_table", { tableId }),
+  listConnections: () => call<ConnectionInfo[]>("list_connections"),
+  addConnection: (settings: ConnectionSettings, password: string | null) =>
+    call<ConnectionInfo>("add_connection", { settings, password }),
+  /** `password: null` keeps the stored password. */
+  updateConnection: (connectionId: string, settings: ConnectionSettings, password: string | null) =>
+    call<ConnectionInfo>("update_connection", { connectionId, settings, password }),
+  removeConnection: (connectionId: string) => call<void>("remove_connection", { connectionId }),
+  /** Returns the version of the server. */
+  testConnection: (connectionId: string | null, settings: ConnectionSettings, password: string | null) =>
+    call<string>("test_connection", { connectionId, settings, password }),
+  remoteSchemas: (connectionId: string, refresh: boolean) =>
+    call<RemoteSchema[]>("remote_schemas", { connectionId, refresh }),
+  runRemote: (request: RemoteRun) => call<ExtractResult>("run_remote", { request }),
+  refreshExtract: (sourceId: string, runId: string, allRows: boolean) =>
+    call<ExtractResult>("refresh_extract", { sourceId, runId, allRows }),
+  countRemoteRows: (sourceId: string, runId: string) => call<number>("count_remote_rows", { sourceId, runId }),
+  cancelRemote: (runId: string) => call<void>("cancel_remote", { runId }),
+  duplicateAsScratch: (tableId: number) => call<ScratchInfo>("duplicate_as_scratch", { tableId }),
+  keepExtract: (sourceId: string, name: string, consoleId: string) =>
+    call<void>("keep_extract", { sourceId, name, consoleId }),
   showInExplorer: (path: string) => call<void>("show_in_explorer", { path }),
   loadUiState: () => call<unknown>("load_ui_state"),
   saveUiState: (state: unknown) => call<void>("save_ui_state", { state }),
