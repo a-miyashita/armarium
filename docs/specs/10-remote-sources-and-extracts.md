@@ -1,7 +1,7 @@
 # 10. Remote sources and extracts
 
 - Status: Draft (not implemented; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
-- Last updated: 2026-12-06
+- Last updated: 2026-12-07
 
 ## 1. Overview
 
@@ -55,7 +55,8 @@ The spike M8-0 checked the open points of this document. See
 
 ### 3.2 Persistence
 
-`workspace.json` gets a new optional list. The schema version stays 1 ([ADR-0012](../adrs/0012-workspace-persistence.md)).
+`workspace.json` gets a new list, `connections`. The schema version becomes 2, because an older Armarium cannot
+read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment of 2026-12-07).
 
 ```json
 {
@@ -147,17 +148,19 @@ The spike M8-0 checked the open points of this document. See
 
 ### 5.2 Storage
 
-- Each extract is one SQLite file: `%LOCALAPPDATA%\Armarium\extracts\<workspaceId>\<extractId>.db`.
+- Each extract is one SQLite file: `%LOCALAPPDATA%\Armarium\extracts\<workspaceId>\<extractId>-<generation>.db`.
+  The generation is a number that grows with each fetch.
 - The file has the data table and a metadata table (provenance and the original type of each column).
-- Armarium writes a new file and replaces the old file atomically. If the fetch fails or the user cancels it,
-  the old extract stays.
-- On Windows, a file that SQLite has open cannot be replaced or renamed. So before Armarium replaces the file
-  of an attached extract (Refresh), or writes to it (Rename), it does these steps:
-  1. It waits until no running query reads the extract. The fetch into the new file does not wait; only the
-     replacement waits.
-  2. It detaches the file on each connection that has it attached.
-  3. It replaces the file or changes it.
-  4. It attaches the file again. Open grids of the extract then read the new data.
+- Armarium never overwrites the file of an extract. Each fetch writes a file with a new generation, and then
+  Armarium changes the path in `workspace.json`. This change is the atomic replacement. If the fetch fails or the
+  user cancels it, Armarium deletes the new file, and the old extract stays.
+- Reason: on Windows, a file that SQLite has open cannot be replaced or deleted. Armarium can detach a file on its
+  own connections, but not in another process. The MCP server can have the same extract attached.
+- After the path changes, each process attaches the new file before its next read of the extract, and detaches the
+  old file. A query that runs at that time finishes with the old file. Open grids then read the new data.
+- Armarium deletes the old file when no process uses it. If the delete fails, the cleanup at the next start of the
+  GUI deletes the files in the directory that no source uses. The cleanup does not touch a file that a running
+  fetch writes.
 - The fetch thread sends batches of 10,000 rows through a bounded channel to a writer thread. The writer
   inserts them into the new file in one transaction, with `journal_mode = OFF` (nobody reads the file before
   the rename). The memory does not grow with the number of rows (M8-0: 85 MiB peak for 10 million rows).

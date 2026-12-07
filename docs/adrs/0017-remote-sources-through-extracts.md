@@ -150,3 +150,16 @@ the same machine, TLS on):
   sort all rows before it sends the first row (M8-0: 6.7 s for `ORDER BY` over 10 million rows, 1.6 s with
   `LIMIT 1000`).
 - `EXPLAIN` and other statements that are not queries are not available in a remote console.
+
+## Amendments
+
+### 2026-12-07: A refresh writes a new file and does not replace the old file
+
+- Section 3 says that Refresh "replaces the old file atomically". This changes. Each fetch writes a new file
+  (`<extractId>-<generation>.db`), and then Armarium changes the path of the source in `workspace.json`.
+- Reason: on Windows, a file that SQLite has open cannot be replaced. The GUI can detach the file on its own
+  connections, but the MCP server is a different process and can have the same file attached. A refresh would
+  then fail.
+- The change of `workspace.json` is atomic ([ADR-0012](0012-workspace-persistence.md)), so a reader sees the old
+  extract or the new extract, never a part of one.
+- Cost: an old file can stay on the disk until no process uses it. The cleanup at the start of the GUI deletes it.
