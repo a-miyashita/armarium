@@ -1,6 +1,7 @@
 //! User SQL: sandbox, statement splitting, lazy loading, and results (07. SQL).
 
-use crate::engine::Inner;
+use crate::db::auth::Readable;
+use crate::engine::{extract_alias, Inner};
 use crate::error::{CoreError, Result};
 use crate::model::*;
 use rusqlite::ffi;
@@ -239,13 +240,42 @@ fn split_next(conn: &rusqlite::Connection, rest: &str) -> Result<Option<(usize, 
     Ok(Some((len, true)))
 }
 
-fn working_names(inner: &Inner) -> Vec<String> {
-    inner
-        .tables
-        .values()
-        .filter(|t| t.data.is_some())
-        .map(|t| t.sql_name.clone())
-        .collect()
+/// The tables that user SQL can use now: the loaded tables and the attached extracts.
+fn readable(inner: &Inner) -> Readable {
+    let mut out = Readable::default();
+    for t in inner.tables.values() {
+        let Some(d) = &t.data else { continue };
+        if d.extract.is_none() {
+            out.working.push(t.sql_name.clone());
+            continue;
+        }
+        let alias = extract_alias(t.id);
+        if inner.attached.is_attached(&alias) {
+            out.extracts.push((alias, t.sql_name.clone()));
+        }
+    }
+    out
+}
+
+/// Makes a table available that SQLite did not find: loads a file, or attaches an extract.
+/// `pinned` gets the extracts that the statement needs. Returns false if nothing can help.
+fn provide_table(inner: &mut Inner, name: &str, pinned: &mut Vec<String>) -> Result<bool> {
+    let Ok(id) = inner.find_table(name) else {
+        return Ok(false);
+    };
+    if inner.table(id)?.data.is_none() {
+        inner.ensure_loaded(id)?;
+        if inner.data(id)?.extract.is_none() {
+            return Ok(true);
+        }
+    }
+    let alias = extract_alias(id);
+    if inner.data(id)?.extract.is_none() || inner.attached.is_attached(&alias) {
+        return Ok(false);
+    }
+    inner.attach_pinned(id, pinned)?;
+    pinned.push(alias);
+    Ok(true)
 }
 
 fn missing_table(msg: &str) -> Option<String> {
@@ -264,30 +294,23 @@ fn run_next(
 ) -> Result<Option<(usize, Option<StatementResult>)>> {
     let rest = &text[pos..];
     // Prepare with the authorizer; load tables that are missing and try again.
-    let mut attempts = 0;
+    // Each attempt makes one more table available, so the loop ends.
+    let mut pinned = Vec::new();
     let len = loop {
-        inner.sandbox.begin(working_names(inner), opts.read_only);
+        inner.sandbox.begin(readable(inner), opts.read_only);
         let r = split_next(&inner.conn, rest);
         let report = inner.sandbox.report();
         inner.sandbox.end();
         match r {
             Ok(None) => return Ok(None),
             Ok(Some((len, _))) => break len,
-            Err(CoreError::Sql(msg)) if attempts < 16 => {
-                let Some(name) = missing_table(&msg) else {
-                    return Err(CoreError::Sql(msg));
+            Err(CoreError::Sql(msg)) => {
+                let found = match missing_table(&msg) {
+                    Some(name) => provide_table(inner, &name, &mut pinned)?,
+                    None => false,
                 };
-                match inner
-                    .tables
-                    .values()
-                    .find(|t| t.sql_name.eq_ignore_ascii_case(&name) && t.data.is_none())
-                {
-                    Some(t) => {
-                        let id = t.id;
-                        inner.ensure_loaded(id)?;
-                        attempts += 1;
-                    }
-                    None => return Err(CoreError::Sql(msg)),
+                if !found {
+                    return Err(CoreError::Sql(msg));
                 }
             }
             Err(CoreError::SqlForbidden(msg)) => {
@@ -319,10 +342,12 @@ struct Prepared {
     names: Vec<String>,
     origin_types: Vec<Option<LogicalType>>,
     writes: Vec<String>,
+    /// The truncated extracts that the statement reads (SQL names).
+    truncated_extracts: Vec<String>,
 }
 
 fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
-    inner.sandbox.begin(working_names(inner), read_only);
+    inner.sandbox.begin(readable(inner), read_only);
     let r = (|| -> Result<Prepared> {
         let st = inner.conn.prepare(sql)?;
         let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
@@ -353,6 +378,7 @@ fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
             names,
             origin_types,
             writes: Vec::new(),
+            truncated_extracts: Vec::new(),
         })
     })();
     let report = inner.sandbox.report();
@@ -364,6 +390,16 @@ fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
         (e, _) => e,
     })?;
     p.writes = report.writes;
+    p.truncated_extracts = inner
+        .tables
+        .values()
+        .filter(|t| report.extract_reads.contains(&extract_alias(t.id)))
+        .filter(|t| {
+            let x = t.data.as_ref().and_then(|d| d.extract.as_ref());
+            x.is_some_and(|x| x.meta.provenance.truncated)
+        })
+        .map(|t| t.sql_name.clone())
+        .collect();
     Ok(p)
 }
 
@@ -443,7 +479,7 @@ fn materialize(
     ncols: usize,
 ) -> Result<(u64, u64)> {
     let table = create_result_table(inner, id, ncols)?;
-    inner.sandbox.begin(working_names(inner), read_only);
+    inner.sandbox.begin(readable(inner), read_only);
     let r = (|| -> Result<(u64, u64)> {
         let mut st = inner.conn.prepare(sql)?;
         inner.sandbox.end();
@@ -498,7 +534,7 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             // The authorizer checks the statement when it is prepared. The session
             // extension runs its own SQL while statements run, so the authorizer is
             // disabled before the statement runs.
-            inner.sandbox.begin(working_names(inner), true);
+            inner.sandbox.begin(readable(inner), true);
             inner.sandbox.allow_result_target(Some(table.clone()));
             let st = inner
                 .conn
@@ -528,6 +564,7 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             columns,
             row_count: total,
             elapsed_ms: 0,
+            truncated_extracts: p.truncated_extracts,
         });
     }
 
@@ -544,7 +581,7 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
     let ncols = names.len();
     let read_only = opts.read_only;
     let (changed, returning) = inner.record_rows(target, opts.allow_no_undo, |i| {
-        i.sandbox.begin(working_names(i), read_only);
+        i.sandbox.begin(readable(i), read_only);
         let r = (|| -> Result<(u64, Vec<Vec<rusqlite::types::Value>>)> {
             let st = i.conn.prepare(sql);
             i.sandbox.end();

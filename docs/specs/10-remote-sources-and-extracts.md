@@ -169,9 +169,10 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
   (a console, or a workbook path). The provenance is in the extract file.
 - Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
   file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
-  the file too.
-- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts whose SQL names occur
-  in the statement, and it detaches extracts that were not used recently when it needs a free slot. A
+  the file too. If the two names are different (for example, after a crash), Armarium renames the table in the file
+  when it reads the extract.
+- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts that the statement
+  reads, and it detaches extracts that were not used recently when it needs a free slot. A
   statement can read at most 10 extracts: the default `SQLITE_MAX_ATTACHED` of the bundled SQLite. A build
   flag cannot raise this limit, because `cargo install` ([ADR-0015](../adrs/0015-cargo-install-distribution.md)) does
   not apply the build settings of the repository. A statement that names more extracts fails with an error

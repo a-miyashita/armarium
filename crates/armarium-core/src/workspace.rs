@@ -3,7 +3,7 @@
 use crate::error::{CoreError, Result};
 use crate::fsutil;
 use crate::model::{
-    ConnectionId, ConnectionSettings, LogicalType, ReadOptions, SourceId, SourceKind,
+    ConnectionId, ConnectionSettings, ExtractOwner, LogicalType, ReadOptions, SourceId, SourceKind,
 };
 use crate::naming;
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ pub struct SourceEntry {
     pub id: SourceId,
     pub path: String,
     pub kind: SourceKind,
-    /// The SQL name of a CSV or TSV source.
+    /// The SQL name of a CSV or TSV source, or of an extract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql_name: Option<String>,
     #[serde(default)]
@@ -73,6 +73,9 @@ pub struct SourceEntry {
     /// True for a scratch source: Armarium owns the file (04. Workspace, section 6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scratch: bool,
+    /// What made an extract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ExtractOwner>,
     /// Read settings. Armarium keeps the raw JSON so that unknown fields stay.
     #[serde(default = "empty_object")]
     pub options: Value,
@@ -404,6 +407,7 @@ impl Workspace {
             sql_name: None,
             added_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             scratch: false,
+            owner: None,
             options: empty_object(),
             sheets: Vec::new(),
             extra: Map::new(),
@@ -427,10 +431,85 @@ impl Workspace {
                     });
                 }
             }
+            SourceKind::Extract => {
+                return Err(CoreError::Internal("an extract is not a user file".into()))
+            }
         }
         self.changed.insert(id.clone());
         self.file.sources.push(entry);
         Ok((id, true))
+    }
+
+    /// Finds the extract that `owner` can replace with the SQL name `name`. `None`: the name is free.
+    pub fn replaceable_extract(
+        &self,
+        name: &str,
+        owner: &ExtractOwner,
+    ) -> Result<Option<&SourceEntry>> {
+        let folded = naming::fold(name);
+        if !self.sql_names().contains(&folded) {
+            return Ok(None);
+        }
+        self.file
+            .sources
+            .iter()
+            .find(|s| {
+                s.kind == SourceKind::Extract
+                    && s.owner.as_ref() == Some(owner)
+                    && s.sql_name.as_deref().map(naming::fold) == Some(folded.clone())
+            })
+            .map(Some)
+            .ok_or_else(|| {
+                CoreError::InvalidArgument(format!("the SQL name '{name}' is already used"))
+            })
+    }
+
+    /// Registers a complete extract file. If `id` exists, the new file replaces its old file.
+    /// Returns the path of the old file.
+    pub fn put_extract(
+        &mut self,
+        id: &str,
+        path: &Path,
+        name: &str,
+        owner: ExtractOwner,
+    ) -> Result<Option<PathBuf>> {
+        let path = fsutil::absolute(path)?.to_string_lossy().into_owned();
+        if self.source(id).is_ok() {
+            let s = self.source_mut(id)?;
+            let old = std::mem::replace(&mut s.path, path);
+            return Ok(Some(PathBuf::from(old)));
+        }
+        self.changed.insert(id.to_string());
+        self.file.sources.push(SourceEntry {
+            id: id.to_string(),
+            path,
+            kind: SourceKind::Extract,
+            sql_name: Some(naming::validate_table_name(name)?),
+            added_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            scratch: false,
+            owner: Some(owner),
+            options: empty_object(),
+            sheets: Vec::new(),
+            extra: Map::new(),
+        });
+        Ok(None)
+    }
+
+    /// The ID of this workspace. Armarium makes it when it is first necessary.
+    pub fn ensure_workspace_id(&mut self) -> Result<String> {
+        if self.file.workspace_id.is_none() {
+            self.file.workspace_id = Some(uuid::Uuid::now_v7().to_string());
+            // If another process made an ID first, that ID wins.
+            self.save()?;
+        }
+        self.file
+            .workspace_id
+            .clone()
+            .ok_or_else(|| CoreError::Internal("the workspace has no ID".into()))
+    }
+
+    pub fn workspace_id(&self) -> Option<&str> {
+        self.file.workspace_id.as_deref()
     }
 
     /// Unregisters a source. The file does not change.

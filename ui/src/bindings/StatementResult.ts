@@ -4,7 +4,11 @@ import type { ResultColumn } from "./ResultColumn";
 /**
  * The result of one SQL statement.
  */
-export type StatementResult = { "kind": "rows", sql: string, resultId: number, columns: Array<ResultColumn>, rowCount: number, elapsedMs: number, } | { "kind": "changed", sql: string, tableId: number, sqlName: string, changedRows: number, 
+export type StatementResult = { "kind": "rows", sql: string, resultId: number, columns: Array<ResultColumn>, rowCount: number, elapsedMs: number, 
+/**
+ * The truncated extracts that the statement reads (SQL names). The result can be wrong.
+ */
+truncatedExtracts: Array<string>, } | { "kind": "changed", sql: string, tableId: number, sqlName: string, changedRows: number, 
 /**
  * The rows of a `RETURNING` clause, if any.
  */

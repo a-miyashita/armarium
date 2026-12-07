@@ -49,7 +49,8 @@ fn wanted_dirs(engine: &Engine) -> BTreeSet<PathBuf> {
         dirs.insert(d.to_path_buf());
     }
     if let Ok(sources) = engine.list_sources() {
-        for s in sources {
+        // The file of an extract never changes, and a long fetch writes to its directory all the time.
+        for s in sources.iter().filter(|s| s.extract.is_none()) {
             if let Some(d) = std::path::Path::new(&s.path).parent() {
                 if d.is_dir() {
                     dirs.insert(d.to_path_buf());

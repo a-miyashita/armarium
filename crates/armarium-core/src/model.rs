@@ -24,6 +24,8 @@ pub type ViewId = u32;
 pub enum SourceKind {
     Csv,
     Excel,
+    /// The result of a remote query in an SQLite file. Read-only.
+    Extract,
 }
 
 /// The type of a remote database.
@@ -126,6 +128,38 @@ pub struct Provenance {
     pub rows: u64,
     /// The fetch stopped at a row limit. More rows can exist on the remote side.
     pub truncated: bool,
+}
+
+/// What made an extract. Only the same owner can replace it (10. Remote sources and extracts, section 5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "type")]
+#[ts(export)]
+pub enum ExtractOwner {
+    /// A remote console. The UI makes the ID.
+    Console { id: String },
+    /// A double-click on a remote table. Each peek of the same table replaces the extract.
+    #[serde(rename_all = "camelCase")]
+    Peek { connection_id: ConnectionId },
+}
+
+/// The extract part of a source, for the tree and for `list_sources`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractInfo {
+    pub owner: Option<ExtractOwner>,
+    /// `null` if Armarium cannot read the file.
+    pub provenance: Option<Provenance>,
+}
+
+/// The extract part of an open table.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractMeta {
+    pub provenance: Provenance,
+    /// The type names of the remote server, in the order of the columns.
+    pub remote_types: Vec<String>,
 }
 
 /// A connection for the tree and the connection dialog.
@@ -367,6 +401,8 @@ pub struct SourceInfo {
     pub size: Option<u64>,
     #[ts(type = "number | null")]
     pub modified_ms: Option<i64>,
+    /// Only for an extract.
+    pub extract: Option<ExtractInfo>,
     pub tables: Vec<TableInfo>,
 }
 
@@ -394,6 +430,8 @@ pub struct TableMeta {
     pub read_only: bool,
     /// The table belongs to a scratch source (Armarium saves it by itself).
     pub scratch: bool,
+    /// Only for an extract.
+    pub extract: Option<ExtractMeta>,
     /// Why the original file cannot be overwritten (for example, an Excel workbook in M4).
     pub save_as_only: bool,
     pub dialect: Option<Dialect>,
@@ -593,6 +631,8 @@ pub enum StatementResult {
         #[ts(type = "number")]
         row_count: u64,
         elapsed_ms: u32,
+        /// The truncated extracts that the statement reads (SQL names). The result can be wrong.
+        truncated_extracts: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     Changed {

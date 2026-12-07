@@ -7,17 +7,20 @@
 
 mod connections;
 mod edit;
+mod extracts;
 mod persist;
 mod scratch;
 mod views;
 
 pub use persist::write_csv_rows;
+pub(crate) use views::extract_alias;
 
 /// The name of the internal table of a query result.
 pub fn result_table_name(id: ViewId) -> String {
     views::result_table(id)
 }
 
+use crate::db::attach::Attachments;
 use crate::db::auth::Sandbox;
 use crate::db::{self, DbSettings, SessionFile};
 use crate::error::{CoreError, ErrorPayload, Result};
@@ -125,6 +128,21 @@ pub(crate) struct TableData {
     pub version: u64,
     pub row_count: u64,
     pub save_as_only: bool,
+    /// Only for an extract: the rows stay in this file.
+    pub extract: Option<ExtractData>,
+}
+
+pub(crate) struct ExtractData {
+    pub path: PathBuf,
+    /// The name of the data table in the file.
+    pub table: String,
+    pub meta: ExtractMeta,
+}
+
+/// The read connection (for page fetches) and the extracts that it has attached.
+pub(crate) struct Reader {
+    pub conn: Connection,
+    pub attached: Attachments,
 }
 
 impl TableData {
@@ -141,6 +159,8 @@ pub(crate) struct FetchMeta {
     pub columns: Vec<ColumnSchema>,
     pub row_count: u64,
     pub notes: Arc<HashMap<(i64, String), (CellNoteKind, String)>>,
+    /// The file of an extract.
+    pub extract: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -159,6 +179,10 @@ pub(crate) enum ViewMeta {
 pub(crate) struct Inner {
     pub conn: Connection,
     pub sandbox: Sandbox,
+    /// The extracts that `conn` has attached.
+    pub attached: Attachments,
+    /// Lock order: `Inner` first, then the reader.
+    pub reader: Arc<Mutex<Reader>>,
     pub ws: Workspace,
     pub tables: BTreeMap<TableId, Table>,
     pub next_table: TableId,
@@ -177,7 +201,7 @@ pub(crate) struct Inner {
 
 pub struct Engine {
     inner: Mutex<Inner>,
-    reader: Mutex<Connection>,
+    reader: Arc<Mutex<Reader>>,
     interrupt: rusqlite::InterruptHandle,
     secrets: Arc<dyn SecretStore>,
     cancel: Arc<AtomicBool>,
@@ -206,7 +230,10 @@ impl Engine {
         let session = SessionFile::create(&cfg.temp_dir)?;
         let conn = db::open_write(session.path(), &cfg.db)?;
         let sandbox = Sandbox::install(&conn)?;
-        let reader = db::open_read(session.path(), &cfg.db)?;
+        let reader = Arc::new(Mutex::new(Reader {
+            conn: db::open_read(session.path(), &cfg.db)?,
+            attached: Attachments::default(),
+        }));
         let interrupt = conn.get_interrupt_handle();
         let cancel = Arc::new(AtomicBool::new(false));
         let deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
@@ -224,6 +251,8 @@ impl Engine {
         let mut inner = Inner {
             conn,
             sandbox,
+            attached: Attachments::default(),
+            reader: reader.clone(),
             ws,
             tables: BTreeMap::new(),
             next_table: 1,
@@ -240,7 +269,7 @@ impl Engine {
         inner.sync_tables();
         Ok(Engine {
             inner: Mutex::new(inner),
-            reader: Mutex::new(reader),
+            reader,
             interrupt,
             secrets,
             cancel,
@@ -265,7 +294,7 @@ impl Engine {
         if let (Ok(a), Ok(b)) = (Connection::open_in_memory(), Connection::open_in_memory()) {
             let old = std::mem::replace(&mut lock(&self.inner).conn, a);
             drop(old);
-            let old = std::mem::replace(&mut *lock(&self.reader), b);
+            let old = std::mem::replace(&mut lock(&self.reader).conn, b);
             drop(old);
             self._session.remove_files();
         }
@@ -332,6 +361,7 @@ impl Engine {
     /// Changes the read settings and reads the table again. Changes that are not saved are lost.
     pub fn set_read_options(&self, table: TableId, options: ReadOptions) -> Result<TableMeta> {
         self.run(|i| {
+            i.refuse_extract(table)?;
             let (sid, sheet) = {
                 let t = i.table(table)?;
                 (t.source_id.clone(), t.sheet.clone())
@@ -398,9 +428,11 @@ impl Engine {
             let mut out = Vec::new();
             for t in i.tables.values() {
                 let src = i.ws.source(&t.source_id)?;
-                let description = match &t.sheet {
-                    Some(s) => format!("{} / {s}", src.file_name()),
-                    None => src.file_name(),
+                let extract = t.data.as_ref().and_then(|d| d.extract.as_ref());
+                let description = match (&t.sheet, extract) {
+                    (_, Some(x)) => x.meta.provenance.connection_name.clone(),
+                    (Some(s), _) => format!("{} / {s}", src.file_name()),
+                    (None, _) => src.file_name(),
                 };
                 out.push(CompletionTable {
                     sql_name: t.sql_name.clone(),
@@ -462,10 +494,6 @@ impl Engine {
         offset: u64,
         limit: u32,
     ) -> Result<RowPage> {
-        let meta = lock(&self.fetch)
-            .get(&table)
-            .cloned()
-            .ok_or_else(|| CoreError::NotFound(format!("loaded table {table}")))?;
         let vmeta = match view {
             Some(v) => Some(
                 lock(&self.views)
@@ -475,8 +503,42 @@ impl Engine {
             ),
             None => None,
         };
-        let reader = lock(&self.reader);
-        views::fetch_table_page(&reader, &meta, view.zip(vmeta), offset, limit)
+        self.read_table(table, |conn, meta| {
+            views::fetch_table_page(conn, meta, view.zip(vmeta.clone()), offset, limit)
+        })
+    }
+
+    /// Runs `f` with the read connection. For an extract, the connection has the file attached.
+    fn read_table<T>(
+        &self,
+        table: TableId,
+        f: impl Fn(&Connection, &FetchMeta) -> Result<T>,
+    ) -> Result<T> {
+        let meta = || {
+            lock(&self.fetch)
+                .get(&table)
+                .cloned()
+                .ok_or_else(|| CoreError::NotFound(format!("loaded table {table}")))
+        };
+        let mut m = meta()?;
+        loop {
+            let r = {
+                let mut reader = lock(&self.reader);
+                let Reader { conn, attached } = &mut *reader;
+                let ready = match &m.extract {
+                    Some(p) => attached.ensure(conn, &views::extract_alias(table), p, &[]),
+                    None => Ok(()),
+                };
+                ready.and_then(|()| f(conn, &m))
+            };
+            // A refresh can replace the file of an extract between the two steps. Then try again.
+            let now = meta()?;
+            if r.is_err() && (&now.extract, &now.sql_name) != (&m.extract, &m.sql_name) {
+                m = now;
+                continue;
+            }
+            return r;
+        }
     }
 
     /// Fetches a page of a query result.
@@ -486,7 +548,7 @@ impl Engine {
             .cloned()
             .ok_or_else(|| CoreError::NotFound(format!("result {result}")))?;
         let reader = lock(&self.reader);
-        views::fetch_result_page(&reader, result, &vmeta, offset, limit)
+        views::fetch_result_page(&reader.conn, result, &vmeta, offset, limit)
     }
 
     /// Typed values of a query result (for MCP).
@@ -501,7 +563,7 @@ impl Engine {
             .cloned()
             .ok_or_else(|| CoreError::NotFound(format!("result {result}")))?;
         let reader = lock(&self.reader);
-        views::result_values(&reader, result, &vmeta, offset, limit)
+        views::result_values(&reader.conn, result, &vmeta, offset, limit)
     }
 
     /// Typed values of a table in file order (for MCP).
@@ -512,12 +574,9 @@ impl Engine {
         limit: u32,
     ) -> Result<(Vec<ColumnSchema>, Vec<Vec<CellValue>>, u64)> {
         self.run(|i| i.ensure_loaded(table))?;
-        let meta = lock(&self.fetch)
-            .get(&table)
-            .cloned()
-            .ok_or_else(|| CoreError::NotFound(format!("loaded table {table}")))?;
-        let reader = lock(&self.reader);
-        views::table_values(&reader, &meta, offset, limit)
+        self.read_table(table, |conn, meta| {
+            views::table_values(conn, meta, offset, limit)
+        })
     }
 
     /// Creates a sorted or filtered view. Returns the view ID and the number of rows.
@@ -657,7 +716,7 @@ impl Inner {
         let mut wanted: Vec<(SourceId, Option<String>, String, bool)> = Vec::new();
         for s in self.ws.sources() {
             match s.kind {
-                SourceKind::Csv => {
+                SourceKind::Csv | SourceKind::Extract => {
                     if let Some(n) = &s.sql_name {
                         wanted.push((s.id.clone(), None, n.clone(), false));
                     }
@@ -695,7 +754,9 @@ impl Inner {
                 Some(id) => {
                     let old_name = self.tables[&id].sql_name.clone();
                     if old_name != name {
-                        if self.tables[&id].data.is_some() {
+                        // `sync_extracts` renames the table in an extract file.
+                        let data = self.tables[&id].data.as_ref();
+                        if data.is_some_and(|d| d.extract.is_none()) {
                             if let Err(e) = self.rename_working_table(id, &old_name, &name) {
                                 tracing::warn!("cannot rename table {old_name}: {e}");
                             }
@@ -724,6 +785,7 @@ impl Inner {
                 }
             }
         }
+        self.sync_extracts();
     }
 
     fn rename_working_table(&mut self, id: TableId, old: &str, new: &str) -> Result<()> {
@@ -744,9 +806,11 @@ impl Inner {
         let Some(t) = self.tables.get_mut(&id) else {
             return;
         };
-        let had = t.data.take().is_some();
+        let data = t.data.take();
         let name = t.sql_name.clone();
-        if had {
+        if let Some(x) = data.as_ref().and_then(|d| d.extract.as_ref()) {
+            self.release_extract(&x.path);
+        } else if data.is_some() {
             if let Err(e) = ingest::drop_internal(&self.conn, id, &name) {
                 tracing::warn!("cannot drop table {name}: {e}");
             }
@@ -795,6 +859,7 @@ impl Inner {
                         .and_then(|m| m.modified().ok())
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_millis() as i64),
+                    extract: self.extract_info(s),
                     tables,
                 }
             })
@@ -820,7 +885,7 @@ impl Inner {
             hidden: t.hidden,
             load,
             externally_modified: t.externally_modified,
-            read_only: src.kind == SourceKind::Excel || src.is_read_only_format(),
+            read_only: src.kind != SourceKind::Csv || src.is_read_only_format(),
             scratch: src.scratch,
             auto_save_failed: self.scratch_failed.contains_key(&id),
         })
@@ -835,7 +900,8 @@ impl Inner {
             columns: d.columns.clone(),
             row_count: d.row_count,
             dirty: d.dirty(),
-            read_only: false,
+            read_only: d.extract.is_some(),
+            extract: d.extract.as_ref().map(|x| x.meta.clone()),
             scratch: self
                 .ws
                 .source(&t.source_id)
@@ -862,7 +928,7 @@ impl Inner {
                 }
                 let sheets = match kind {
                     SourceKind::Excel => Some(ingest::excel::list_sheets(&abs)?),
-                    SourceKind::Csv => None,
+                    SourceKind::Csv | SourceKind::Extract => None,
                 };
                 self.ws.add_source(&abs, sheets)
             })();
@@ -896,9 +962,12 @@ impl Inner {
         let removed = self.ws.remove_source(id)?;
         self.ws.save()?;
         self.sync_tables();
-        // Armarium owns the file of a scratch source, so it deletes the file.
+        // Armarium owns the file of a scratch source and of an extract, so it deletes the file.
         if removed.scratch {
             self.delete_scratch_file(&removed.path_buf());
+        }
+        if removed.kind == SourceKind::Extract {
+            self.delete_extract_file(&removed.path_buf());
         }
         self.emit(CoreEvent::WorkspaceChanged);
         Ok(())
@@ -920,6 +989,11 @@ impl Inner {
         if self.ws.source(id)?.scratch {
             return Err(CoreError::InvalidArgument(
                 "the file of a scratch source cannot be changed. Use \"Save as\" instead.".into(),
+            ));
+        }
+        if self.ws.source(id)?.kind == SourceKind::Extract {
+            return Err(CoreError::InvalidArgument(
+                "the file of an extract cannot be changed".into(),
             ));
         }
         if !path.is_file() {
@@ -959,6 +1033,9 @@ impl Inner {
             (t.source_id.clone(), t.sheet.clone(), t.sql_name.clone())
         };
         let src = self.ws.source(&sid)?.clone();
+        if src.kind == SourceKind::Extract {
+            return self.load_extract(id, &src.path_buf());
+        }
         let opts = src.read_options(sheet.as_deref());
         let path = src.path_buf();
         let sink = self.sink.clone();
@@ -986,6 +1063,7 @@ impl Inner {
             (SourceKind::Excel, None) => {
                 Err(CoreError::Internal("an Excel table needs a sheet".into()))
             }
+            (SourceKind::Extract, _) => unreachable!("`load_extract` reads extracts"),
         };
         // The read ended (also after an error): the UI hides the progress.
         self.sink.emit(CoreEvent::Progress {
@@ -1018,6 +1096,7 @@ impl Inner {
                     version,
                     row_count: l.row_count,
                     save_as_only,
+                    extract: None,
                 });
                 t.error = None;
                 t.externally_modified = false;
@@ -1064,6 +1143,7 @@ impl Inner {
                 columns: d.columns.clone(),
                 row_count: d.row_count,
                 notes: Arc::new(d.notes.clone()),
+                extract: d.extract.as_ref().map(|x| x.path.clone()),
             },
         );
     }
@@ -1100,6 +1180,10 @@ impl Inner {
         for id in ids {
             let t = &self.tables[&id];
             let Some(d) = &t.data else { continue };
+            // The file of an extract never changes. `sync_extracts` finds a new path.
+            if d.extract.is_some() {
+                continue;
+            }
             let src = self.ws.source(&t.source_id)?;
             let path = src.path_buf();
             if !d.fingerprint.metadata_differs(&path) {

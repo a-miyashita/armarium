@@ -316,7 +316,7 @@ fn insert_rows(conn: Connection, sql: &str, rx: Receiver<Batch>) -> Result<Conne
 
 /// The schema and the provenance of an extract file.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExtractInfo {
+pub struct FileInfo {
     pub columns: Vec<ColumnSchema>,
     /// The type names of the server, in the order of `columns`.
     pub remote_types: Vec<String>,
@@ -324,7 +324,7 @@ pub struct ExtractInfo {
 }
 
 /// Reads the information of an extract file. Does not read the rows.
-pub fn read_info(path: &Path) -> Result<ExtractInfo> {
+pub fn read_info(path: &Path) -> Result<FileInfo> {
     if !path.is_file() {
         return Err(CoreError::FileNotFound(path.display().to_string()));
     }
@@ -357,10 +357,46 @@ pub fn read_info(path: &Path) -> Result<ExtractInfo> {
         });
         remote_types.push(r.get(3)?);
     }
-    Ok(ExtractInfo {
+    Ok(FileInfo {
         columns,
         remote_types,
         provenance,
+    })
+}
+
+/// Gives the data table the SQL name of the workspace. Normally it has the name already.
+///
+/// The name is in two places. If Armarium stopped between the two writes of a rename, or if another
+/// process renamed the extract, this function makes them agree.
+pub fn set_table_name(path: &Path, name: &str) -> Result<()> {
+    if !path.is_file() {
+        return Err(CoreError::FileNotFound(path.display().to_string()));
+    }
+    let find = |conn: &Connection| -> Result<String> {
+        conn.query_row(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '\\_\\_arm\\_%' ESCAPE '\\'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| CoreError::Parse(format!("{}: {e}", path.display())))
+    };
+    let flags = OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // SQLite names are not case-sensitive, and SQLite refuses a rename that changes only the case.
+    if find(&conn)?.eq_ignore_ascii_case(name) {
+        return Ok(());
+    }
+    drop(conn);
+    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // Another process can read the file at this time.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    crate::db::in_transaction(&conn, || {
+        let current = find(&conn)?;
+        if !current.eq_ignore_ascii_case(name) {
+            let (from, to) = (quote_ident(&current), quote_ident(name));
+            conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))?;
+        }
+        Ok(())
     })
 }
 
@@ -518,6 +554,21 @@ mod tests {
         assert!(dir.path().join("notes.db").exists());
         let f = running.finish(&provenance(0)).unwrap();
         assert!(f.path().exists());
+    }
+
+    #[test]
+    fn renames_the_data_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let columns = [col("a", "int4", LogicalType::Integer)];
+        let w = ExtractWriter::create(dir.path(), &id(), 0, "old", &columns).unwrap();
+        let f = w.finish(&provenance(0)).unwrap();
+        for name in ["new \"名\"", "T", "t", "t"] {
+            set_table_name(f.path(), name).unwrap();
+            let conn = Connection::open(f.path()).unwrap();
+            let sql = format!("SELECT count(*) FROM {}", quote_ident(name));
+            assert_eq!(conn.query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        }
+        assert_eq!(read_info(f.path()).unwrap().columns.len(), 1);
     }
 
     #[test]

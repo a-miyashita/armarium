@@ -2,7 +2,7 @@
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::Connection;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Functions that user SQL can call (lowercase).
@@ -160,11 +160,24 @@ const ALLOWED_TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree", "jsonb_each
 
 const ROWID_NAMES: &[&str] = &["rowid", "oid", "_rowid_"];
 
+/// The tables that user SQL can use.
+#[derive(Debug, Default, Clone)]
+pub struct Readable {
+    /// Working tables: read and write.
+    pub working: Vec<String>,
+    /// Extracts: read only. The name of the attached database, and the name of its table.
+    pub extracts: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 struct State {
     enabled: bool,
     /// Working tables that user SQL can read and write (folded names).
     working: HashSet<String>,
+    /// Attached database → its data table (folded names). User SQL can only read them.
+    extracts: HashMap<String, String>,
+    /// The attached databases that the statement reads.
+    extract_reads: BTreeSet<String>,
     /// Forbid all writes (`query` tool and `--read-only`).
     read_only: bool,
     /// Tables that the statement writes (as SQLite reports them).
@@ -179,6 +192,8 @@ struct State {
 #[derive(Debug, Default, Clone)]
 pub struct AuthReport {
     pub writes: Vec<String>,
+    /// The attached databases that the statement reads.
+    pub extract_reads: Vec<String>,
     pub denied: Option<String>,
 }
 
@@ -202,6 +217,9 @@ impl Sandbox {
             if !st.enabled {
                 return Authorization::Allow;
             }
+            if let Some(db) = extract_read(&st, &ctx) {
+                st.extract_reads.insert(db);
+            }
             match decide(&st, &ctx) {
                 Ok(write) => {
                     if let Some(t) = write {
@@ -223,13 +241,20 @@ impl Sandbox {
     }
 
     /// Enables the checks for user SQL.
-    pub fn begin(&self, working: impl IntoIterator<Item = String>, read_only: bool) {
+    pub fn begin(&self, tables: Readable, read_only: bool) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.enabled = true;
-        st.working = working
-            .into_iter()
+        st.working = tables
+            .working
+            .iter()
             .map(|n| n.to_ascii_lowercase())
             .collect();
+        st.extracts = tables
+            .extracts
+            .iter()
+            .map(|(db, t)| (db.to_ascii_lowercase(), t.to_ascii_lowercase()))
+            .collect();
+        st.extract_reads.clear();
         st.read_only = read_only;
         st.writes.clear();
         st.denied = None;
@@ -246,6 +271,7 @@ impl Sandbox {
     pub fn reset_report(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.writes.clear();
+        st.extract_reads.clear();
         st.denied = None;
     }
 
@@ -253,6 +279,7 @@ impl Sandbox {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         AuthReport {
             writes: st.writes.clone(),
+            extract_reads: st.extract_reads.iter().cloned().collect(),
             denied: st.denied.clone(),
         }
     }
@@ -264,16 +291,48 @@ impl Sandbox {
     }
 }
 
+fn is_extract(st: &State, db: &str, table: &str) -> bool {
+    st.extracts
+        .get(&db.to_ascii_lowercase())
+        .is_some_and(|t| t.eq_ignore_ascii_case(table))
+}
+
+/// The attached database, if the action reads the data table of an extract.
+///
+/// For a table with no used column (`SELECT count(*) FROM orders`), SQLite gives an empty column name and
+/// the database name as the user wrote it, so normally none. SQL names are unique in the workspace, so
+/// the table name is sufficient in that case.
+fn extract_read(st: &State, ctx: &AuthContext<'_>) -> Option<String> {
+    let AuthAction::Read {
+        table_name,
+        column_name,
+    } = ctx.action
+    else {
+        return None;
+    };
+    match ctx.database_name {
+        Some(db) => is_extract(st, db, table_name).then(|| db.to_ascii_lowercase()),
+        None if column_name.is_empty() => st
+            .extracts
+            .iter()
+            .find(|(_, t)| t.eq_ignore_ascii_case(table_name))
+            .map(|(db, _)| db.clone()),
+        None => None,
+    }
+}
+
 /// Returns `Ok(Some(table))` for an allowed write, `Ok(None)` for another allowed
 /// operation, and `Err(reason)` for a refused operation.
 fn decide(st: &State, ctx: &AuthContext<'_>) -> Result<Option<String>, String> {
     let internal_trigger = ctx.accessor.map(is_internal).unwrap_or(false);
     let in_main = matches!(ctx.database_name, None | Some("main"));
+    let extract = |t: &str| ctx.database_name.is_some_and(|db| is_extract(st, db, t));
     let working = |t: &str| in_main && st.working.contains(&t.to_ascii_lowercase());
     match ctx.action {
         AuthAction::Select | AuthAction::Recursive => Ok(None),
         AuthAction::Read { table_name, .. } => {
             if working(table_name)
+                || extract_read(st, ctx).is_some()
                 || (internal_trigger && is_internal(table_name))
                 || ALLOWED_TABLE_FUNCTIONS.contains(&table_name.to_ascii_lowercase().as_str())
             {
@@ -283,7 +342,18 @@ fn decide(st: &State, ctx: &AuthContext<'_>) -> Result<Option<String>, String> {
             }
         }
         AuthAction::Insert { table_name }
-            if st.result_target.as_deref() == Some(table_name.to_ascii_lowercase().as_str()) =>
+        | AuthAction::Delete { table_name }
+        | AuthAction::Update { table_name, .. }
+            if extract(table_name) =>
+        {
+            Err(format!(
+                "writing the extract {table_name} (use \"Duplicate as scratch\" to edit the data)"
+            ))
+        }
+        AuthAction::Insert { table_name }
+            if in_main
+                && st.result_target.as_deref()
+                    == Some(table_name.to_ascii_lowercase().as_str()) =>
         {
             Ok(None)
         }

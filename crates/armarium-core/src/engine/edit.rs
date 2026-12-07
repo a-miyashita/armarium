@@ -267,6 +267,7 @@ impl Inner {
 
     pub fn apply_edit(&mut self, table: TableId, op: EditOp) -> Result<EditResult> {
         self.ensure_loaded(table)?;
+        self.refuse_extract(table)?;
         let name = self.table(table)?.sql_name.clone();
         let t = quote_ident(&name);
         let mut inserted: Vec<i64> = Vec::new();
