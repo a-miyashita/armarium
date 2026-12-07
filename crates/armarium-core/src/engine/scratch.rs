@@ -22,8 +22,20 @@ fn scratch_format() -> ExportFormat {
 impl Inner {
     /// Writes a result to a new scratch file and registers it.
     pub fn save_result_as_scratch(&mut self, result: ViewId) -> Result<ScratchInfo> {
+        self.new_scratch(|i, path| i.export_result(result, path, &scratch_format()))
+    }
+
+    /// Writes the rows of a table to a new scratch file and registers it.
+    pub fn duplicate_as_scratch(&mut self, table: TableId) -> Result<ScratchInfo> {
+        self.new_scratch(|i, path| i.export_table(table, path, &scratch_format()))
+    }
+
+    fn new_scratch(
+        &mut self,
+        write: impl FnOnce(&mut Inner, &Path) -> Result<()>,
+    ) -> Result<ScratchInfo> {
         let path = self.ws.allocate_scratch(&self.cfg.scratch_root)?;
-        if let Err(e) = self.export_result(result, &path, &scratch_format()) {
+        if let Err(e) = write(self, &path) {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }

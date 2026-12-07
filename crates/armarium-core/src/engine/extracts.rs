@@ -61,6 +61,44 @@ impl Inner {
         }
     }
 
+    /// The directory for the extract files of this workspace.
+    #[cfg(feature = "remote")]
+    pub(super) fn extract_dir(&mut self) -> Result<PathBuf> {
+        let id = self.ws.ensure_workspace_id()?;
+        Ok(self.cfg.extract_root.join(id))
+    }
+
+    pub fn cleanup_extracts(&mut self) -> Result<usize> {
+        let Some(id) = self.ws.workspace_id() else {
+            return Ok(0);
+        };
+        let dir = self.cfg.extract_root.join(id);
+        let ws = &mut self.ws;
+        extract::cleanup(&dir, |p| {
+            ws.reload_if_changed()?;
+            Ok(ws.find_by_path(&p.to_string_lossy()).is_some())
+        })
+    }
+
+    pub fn keep_extract(&mut self, source: &str, name: &str, console: &str) -> Result<()> {
+        if self.ws.source(source)?.kind != SourceKind::Extract {
+            return Err(CoreError::InvalidArgument(
+                "the source is not an extract".into(),
+            ));
+        }
+        self.ws.rename_table(source, None, name)?;
+        self.ws.set_owner(
+            source,
+            ExtractOwner::Console {
+                id: console.to_string(),
+            },
+        )?;
+        self.ws.save()?;
+        self.sync_tables();
+        self.emit(CoreEvent::WorkspaceChanged);
+        Ok(())
+    }
+
     pub(super) fn extract_info(&self, s: &SourceEntry) -> Option<ExtractInfo> {
         (s.kind == SourceKind::Extract).then(|| ExtractInfo {
             owner: s.owner.clone(),

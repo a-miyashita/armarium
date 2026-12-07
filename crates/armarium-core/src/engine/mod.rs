@@ -9,6 +9,8 @@ mod connections;
 mod edit;
 mod extracts;
 mod persist;
+#[cfg(feature = "remote")]
+mod remote;
 mod scratch;
 mod views;
 
@@ -63,6 +65,8 @@ pub struct EngineConfig {
     pub undo_max_bytes: u64,
     /// The root of the scratch directories (`%LOCALAPPDATA%\\Armarium\\scratch`).
     pub scratch_root: PathBuf,
+    /// The root of the extract directories (`%LOCALAPPDATA%\\Armarium\\extracts`).
+    pub extract_root: PathBuf,
     /// The time without changes before Armarium saves a scratch table.
     pub scratch_idle: Duration,
 }
@@ -76,6 +80,7 @@ impl Default for EngineConfig {
             undo_max_ops: 1000,
             undo_max_bytes: 256 * 1024 * 1024,
             scratch_root: fsutil::local_data_dir().join("scratch"),
+            extract_root: fsutil::local_data_dir().join("extracts"),
             scratch_idle: Duration::from_secs(2),
         }
     }
@@ -204,6 +209,8 @@ pub struct Engine {
     reader: Arc<Mutex<Reader>>,
     interrupt: rusqlite::InterruptHandle,
     secrets: Arc<dyn SecretStore>,
+    #[cfg(feature = "remote")]
+    remote: remote::Remote,
     cancel: Arc<AtomicBool>,
     deadline: Arc<Mutex<Option<Instant>>>,
     fetch: Arc<Mutex<HashMap<TableId, FetchMeta>>>,
@@ -272,6 +279,8 @@ impl Engine {
             reader,
             interrupt,
             secrets,
+            #[cfg(feature = "remote")]
+            remote: remote::Remote::default(),
             cancel,
             deadline,
             fetch,
@@ -291,6 +300,8 @@ impl Engine {
     /// After this call, the engine cannot be used.
     pub fn shutdown(&self) {
         self.interrupt();
+        #[cfg(feature = "remote")]
+        self.cancel_all_remote();
         if let (Ok(a), Ok(b)) = (Connection::open_in_memory(), Connection::open_in_memory()) {
             let old = std::mem::replace(&mut lock(&self.inner).conn, a);
             drop(old);
@@ -476,12 +487,36 @@ impl Engine {
         settings: ConnectionSettings,
         password: Option<Secret>,
     ) -> Result<ConnectionInfo> {
-        self.run(|i| i.update_connection(&*self.secrets, id, settings, password))
+        let r = self.run(|i| i.update_connection(&*self.secrets, id, settings, password));
+        #[cfg(feature = "remote")]
+        self.forget_connection(id);
+        r
     }
 
     /// Removes a connection and its password.
     pub fn remove_connection(&self, id: &str) -> Result<()> {
-        self.run(|i| i.remove_connection(&*self.secrets, id))
+        self.run(|i| i.remove_connection(&*self.secrets, id))?;
+        #[cfg(feature = "remote")]
+        self.forget_connection(id);
+        Ok(())
+    }
+
+    // ----- Extracts -----
+
+    /// Makes an editable scratch source with the rows of a table.
+    pub fn duplicate_as_scratch(&self, table: TableId) -> Result<ScratchInfo> {
+        self.run(|i| i.duplicate_as_scratch(table))
+    }
+
+    /// "Rename to keep": gives a peek extract a new name and a console as its owner, so that the next
+    /// peek does not replace it.
+    pub fn keep_extract(&self, source_id: &str, name: &str, console_id: &str) -> Result<()> {
+        self.run(|i| i.keep_extract(source_id, name, console_id))
+    }
+
+    /// Deletes the extract files that no source uses. Only the GUI calls it, at start.
+    pub fn cleanup_extracts(&self) -> Result<usize> {
+        self.run(|i| i.cleanup_extracts())
     }
 
     // ----- Grid -----

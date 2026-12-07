@@ -142,6 +142,39 @@ pub enum ExtractOwner {
     Peek { connection_id: ConnectionId },
 }
 
+/// A query on a remote database. Its result becomes an extract.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteRun {
+    /// The UI makes the ID. Progress events (`remote:<runId>`) and the cancel use it.
+    pub run_id: String,
+    pub connection_id: ConnectionId,
+    pub sql: String,
+    /// The SQL name of the extract. The same owner replaces its extract with this name.
+    pub extract_name: String,
+    /// The row limit for SQL without its own limit. `null` is "All rows".
+    #[ts(type = "number | null")]
+    pub row_limit: Option<u64>,
+    pub owner: ExtractOwner,
+}
+
+/// The result of a remote run.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractResult {
+    pub source_id: SourceId,
+    pub table_id: TableId,
+    pub sql_name: String,
+    #[ts(type = "number")]
+    pub rows: u64,
+    pub truncated: bool,
+    pub elapsed_ms: u32,
+    /// The result is truncated, and the SQL has `ORDER BY` without `LIMIT`: the server sorts all rows.
+    pub limit_hint: bool,
+}
+
 /// The extract part of a source, for the tree and for `list_sources`.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

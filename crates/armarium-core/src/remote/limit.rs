@@ -70,6 +70,14 @@ fn literal(e: &Expr) -> TopLimit {
     }
 }
 
+/// True if the query has a top-level `ORDER BY` and no limit: the server sorts all rows first.
+pub fn sorts_without_limit(sql: &str) -> bool {
+    match Parser::parse_sql(&PostgreSqlDialect {}, sql).as_deref() {
+        Ok([Statement::Query(q)]) => q.order_by.is_some() && query_limit(q) == TopLimit::None,
+        _ => false,
+    }
+}
+
 /// How many rows to read, and how to decide "truncated".
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Plan {
@@ -247,6 +255,16 @@ mod tests {
         for f in forms {
             assert_eq!(top_level_limit(f), Rows(1), "{f}");
         }
+    }
+
+    #[test]
+    fn finds_a_sort_without_limit() {
+        assert!(sorts_without_limit("SELECT * FROM t ORDER BY a"));
+        assert!(!sorts_without_limit("SELECT * FROM t ORDER BY a LIMIT 5"));
+        assert!(!sorts_without_limit(
+            "SELECT * FROM (SELECT * FROM t ORDER BY a) s"
+        ));
+        assert!(!sorts_without_limit("not sql"));
     }
 
     #[test]

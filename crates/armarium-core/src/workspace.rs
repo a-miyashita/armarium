@@ -495,6 +495,11 @@ impl Workspace {
         Ok(None)
     }
 
+    pub fn set_owner(&mut self, id: &str, owner: ExtractOwner) -> Result<()> {
+        self.source_mut(id)?.owner = Some(owner);
+        Ok(())
+    }
+
     /// The ID of this workspace. Armarium makes it when it is first necessary.
     pub fn ensure_workspace_id(&mut self) -> Result<String> {
         if self.file.workspace_id.is_none() {
