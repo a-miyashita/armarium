@@ -8,6 +8,7 @@ pub mod fsutil;
 pub mod ingest;
 pub mod model;
 pub mod naming;
+pub mod secrets;
 pub mod sql;
 pub mod workspace;
 

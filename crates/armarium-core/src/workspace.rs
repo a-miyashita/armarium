@@ -2,14 +2,17 @@
 
 use crate::error::{CoreError, Result};
 use crate::fsutil;
-use crate::model::{LogicalType, ReadOptions, SourceId, SourceKind};
+use crate::model::{
+    ConnectionId, ConnectionSettings, LogicalType, ReadOptions, SourceId, SourceKind,
+};
 use crate::naming;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-pub const WORKSPACE_VERSION: u32 = 1;
+/// Version 2 added connections and extracts. Version 1 files need no migration ([ADR-0012]).
+pub const WORKSPACE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +27,8 @@ pub struct WorkspaceFile {
     pub next_scratch_number: Option<u64>,
     #[serde(default)]
     pub sources: Vec<SourceEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<ConnectionEntry>,
     /// Unknown fields. Armarium keeps them when it writes the file.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -36,6 +41,7 @@ impl Default for WorkspaceFile {
             workspace_id: None,
             next_scratch_number: None,
             sources: Vec::new(),
+            connections: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -85,6 +91,17 @@ pub struct SheetEntry {
     pub hidden: bool,
     #[serde(default = "empty_object", skip_serializing_if = "is_empty_object")]
     pub options: Value,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A connection to a remote database. The password is not here (see [`crate::secrets`]).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionEntry {
+    pub id: ConnectionId,
+    #[serde(flatten)]
+    pub settings: ConnectionSettings,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -181,6 +198,8 @@ pub struct Workspace {
     stamp: Option<(u64, std::time::SystemTime)>,
     changed: HashSet<SourceId>,
     removed: HashSet<SourceId>,
+    changed_connections: HashSet<ConnectionId>,
+    removed_connections: HashSet<ConnectionId>,
 }
 
 impl Workspace {
@@ -193,6 +212,8 @@ impl Workspace {
             stamp: None,
             changed: HashSet::new(),
             removed: HashSet::new(),
+            changed_connections: HashSet::new(),
+            removed_connections: HashSet::new(),
         };
         if let Some((file, stamp)) = ws.read_disk()? {
             ws.file = file;
@@ -229,6 +250,99 @@ impl Workspace {
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or_else(|| CoreError::NotFound(format!("source {id}")))
+    }
+
+    pub fn connections(&self) -> &[ConnectionEntry] {
+        &self.file.connections
+    }
+
+    pub fn connection(&self, id: &str) -> Result<&ConnectionEntry> {
+        self.file
+            .connections
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("connection {id}")))
+    }
+
+    pub fn add_connection(&mut self, settings: ConnectionSettings) -> Result<ConnectionId> {
+        let settings = self.check_connection(settings, None)?;
+        let id = uuid::Uuid::now_v7().to_string();
+        self.changed_connections.insert(id.clone());
+        self.file.connections.push(ConnectionEntry {
+            id: id.clone(),
+            settings,
+            extra: Map::new(),
+        });
+        Ok(id)
+    }
+
+    pub fn update_connection(&mut self, id: &str, settings: ConnectionSettings) -> Result<()> {
+        let settings = self.check_connection(settings, Some(id))?;
+        let entry = self
+            .file
+            .connections
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("connection {id}")))?;
+        entry.settings = settings;
+        self.changed_connections.insert(id.to_string());
+        Ok(())
+    }
+
+    /// Removes a connection. The caller deletes its password.
+    pub fn remove_connection(&mut self, id: &str) -> Result<ConnectionEntry> {
+        let pos = self
+            .file
+            .connections
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("connection {id}")))?;
+        self.changed_connections.remove(id);
+        self.removed_connections.insert(id.to_string());
+        Ok(self.file.connections.remove(pos))
+    }
+
+    /// Checks the settings that the user entered. `own` is the connection that changes.
+    fn check_connection(
+        &self,
+        mut s: ConnectionSettings,
+        own: Option<&str>,
+    ) -> Result<ConnectionSettings> {
+        s.name = naming::validate_connection_name(&s.name)?;
+        if self.file.connections.iter().any(|c| {
+            Some(c.id.as_str()) != own && naming::fold(&c.settings.name) == naming::fold(&s.name)
+        }) {
+            return Err(CoreError::InvalidArgument(format!(
+                "the connection name '{}' is already used",
+                s.name
+            )));
+        }
+        for (what, value) in [
+            ("host", &mut s.host),
+            ("database", &mut s.database),
+            ("user", &mut s.user),
+        ] {
+            *value = value.trim().to_string();
+            if value.is_empty() {
+                return Err(CoreError::InvalidArgument(format!("the {what} is empty")));
+            }
+        }
+        if s.port == 0 {
+            return Err(CoreError::InvalidArgument("the port is 0".into()));
+        }
+        if s.row_limit == 0 {
+            return Err(CoreError::InvalidArgument("the row limit is 0".into()));
+        }
+        for value in [&mut s.ca_file, &mut s.time_zone] {
+            *value = value
+                .take()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+        }
+        if let Some(tz) = &s.time_zone {
+            naming::validate_time_zone(tz)?;
+        }
+        Ok(s)
     }
 
     /// Finds a source by its path.
@@ -665,6 +779,20 @@ impl Workspace {
                 None => merged.sources.push(ours.clone()),
             }
         }
+        merged
+            .connections
+            .retain(|c| !self.removed_connections.contains(&c.id));
+        for ours in self
+            .file
+            .connections
+            .iter()
+            .filter(|c| self.changed_connections.contains(&c.id))
+        {
+            match merged.connections.iter_mut().find(|c| c.id == ours.id) {
+                Some(slot) => *slot = ours.clone(),
+                None => merged.connections.push(ours.clone()),
+            }
+        }
         let json = serde_json::to_string_pretty(&merged)
             .map_err(|e| CoreError::Internal(e.to_string()))?;
         fsutil::atomic_write(&self.path, |w| {
@@ -678,6 +806,8 @@ impl Workspace {
         self.file = merged;
         self.changed.clear();
         self.removed.clear();
+        self.changed_connections.clear();
+        self.removed_connections.clear();
         Ok(())
     }
 }
@@ -767,6 +897,85 @@ mod tests {
         assert_eq!(a.sources().len(), 2);
         let text = std::fs::read_to_string(&wp).unwrap();
         assert!(text.contains("\"future\""));
+    }
+
+    fn settings(name: &str) -> ConnectionSettings {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "kind": "postgres", "host": "db.example.internal",
+            "database": "shop", "user": "readonly"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn connections_have_defaults_and_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("workspace.json")).unwrap();
+        let id = ws.add_connection(settings(" pg-prod ")).unwrap();
+        let s = &ws.connection(&id).unwrap().settings;
+        assert_eq!(s.name, "pg-prod");
+        assert_eq!((s.port, s.row_limit), (5432, 1000));
+        assert_eq!(s.tls_mode, crate::model::TlsMode::Prefer);
+
+        for bad in ["", "PG-PROD", "local", "Local", "pg prod", "本番"] {
+            assert!(ws.add_connection(settings(bad)).is_err(), "{bad}");
+        }
+        let with = |f: fn(&mut ConnectionSettings)| {
+            let mut s = settings("other");
+            f(&mut s);
+            s
+        };
+        assert!(ws.add_connection(with(|s| s.host = " ".into())).is_err());
+        assert!(ws.add_connection(with(|s| s.port = 0)).is_err());
+        assert!(ws.add_connection(with(|s| s.row_limit = 0)).is_err());
+        let tz = |s: &mut ConnectionSettings| {
+            s.time_zone = Some("UTC -c default_transaction_read_only=off".into())
+        };
+        assert!(ws.add_connection(with(tz)).is_err());
+
+        // A connection can keep its own name.
+        let mut s = settings("pg-prod");
+        s.time_zone = Some("America/Argentina/Buenos_Aires".into());
+        ws.update_connection(&id, s).unwrap();
+        ws.remove_connection(&id).unwrap();
+        assert!(ws.connection(&id).is_err());
+    }
+
+    #[test]
+    fn merges_connections_and_upgrades_version_1() {
+        let dir = tempfile::tempdir().unwrap();
+        let wp = dir.path().join("workspace.json");
+        std::fs::write(&wp, r#"{"version":1,"sources":[]}"#).unwrap();
+        let mut a = Workspace::open(&wp).unwrap();
+        let first = a.add_connection(settings("first")).unwrap();
+        a.save().unwrap();
+
+        // Another version of Armarium added a field.
+        let text = std::fs::read_to_string(&wp).unwrap();
+        let mut json: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["version"], 2);
+        json["connections"][0]["future"] = Value::from(7);
+        std::fs::write(&wp, json.to_string()).unwrap();
+
+        let mut b = Workspace::open(&wp).unwrap();
+        a.reload_if_changed().unwrap();
+        a.add_connection(settings("second")).unwrap();
+        let mut s = settings("first");
+        s.port = 5433;
+        b.update_connection(&first, s).unwrap();
+        a.save().unwrap();
+        b.save().unwrap();
+        // Open the file again: the two writes can have the same size and the same time stamp.
+        let a = Workspace::open(&wp).unwrap();
+        assert_eq!(a.connections().len(), 2);
+        let c = a.connection(&first).unwrap();
+        assert_eq!(c.settings.port, 5433);
+        assert_eq!(c.extra.get("future"), Some(&Value::from(7)));
+        assert_eq!(c.extra.len(), 1);
+
+        b.remove_connection(&first).unwrap();
+        b.save().unwrap();
+        assert_eq!(Workspace::open(&wp).unwrap().connections().len(), 1);
     }
 
     #[test]

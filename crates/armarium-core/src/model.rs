@@ -9,6 +9,9 @@ use ts_rs::TS;
 /// The ID of a source. A UUID v7 in text form. It is stored in `workspace.json`.
 pub type SourceId = String;
 
+/// The ID of a connection. A UUID v7 in text form. It is stored in `workspace.json`.
+pub type ConnectionId = String;
+
 /// The ID of a table. It is valid only in one process (one session database).
 pub type TableId = u32;
 
@@ -21,6 +24,72 @@ pub type ViewId = u32;
 pub enum SourceKind {
     Csv,
     Excel,
+}
+
+/// The type of a remote database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ConnectionKind {
+    Postgres,
+}
+
+/// How a connection uses TLS (the same meaning as in libpq).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum TlsMode {
+    Disable,
+    /// TLS if the server has it. Armarium does not check the certificate.
+    #[default]
+    Prefer,
+    /// Always TLS. Armarium does not check the certificate.
+    Require,
+    /// Always TLS. The certificate must have a trusted CA and the name of the host.
+    VerifyFull,
+}
+
+/// The settings of a connection, without the password (10. Remote sources and extracts, section 3.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectionSettings {
+    pub name: String,
+    pub kind: ConnectionKind,
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub tls_mode: TlsMode,
+    /// A PEM file with more trusted CA certificates, for `verify-full`.
+    #[serde(default)]
+    pub ca_file: Option<String>,
+    /// The time zone of the session (an IANA name). `null` is the time zone of the PC.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    /// The default row limit of the consoles of this connection.
+    #[serde(default = "default_row_limit")]
+    #[ts(type = "number")]
+    pub row_limit: u64,
+}
+
+fn default_port() -> u16 {
+    5432
+}
+
+fn default_row_limit() -> u64 {
+    1000
+}
+
+/// A connection for the tree and the connection dialog.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectionInfo {
+    pub id: ConnectionId,
+    pub settings: ConnectionSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]

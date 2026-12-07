@@ -71,11 +71,11 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 - Location: `%APPDATA%\Armarium\workspace.json`
 - Armarium writes the file with atomic replacement. Both the GUI and the MCP server read and write the file. Thus, before each write, Armarium reads the file again and merges the changes.
 
-### 5.1 Schema (version 1)
+### 5.1 Schema (version 2)
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "workspaceId": "0192f1c3-...",
   "nextScratchNumber": 3,
   "sources": [
@@ -104,6 +104,21 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
         { "name": "2026", "sqlName": "budget_2026", "options": { "headerRow": 1 } }
       ]
     }
+  ],
+  "connections": [
+    {
+      "id": "0193a2b1-...",
+      "name": "pg-prod",
+      "kind": "postgres",
+      "host": "db.example.internal",
+      "port": 5432,
+      "database": "shop",
+      "user": "readonly",
+      "tlsMode": "require",
+      "caFile": null,
+      "timeZone": null,
+      "rowLimit": 1000
+    }
   ]
 }
 ```
@@ -111,7 +126,8 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 - `null` means "detect automatically".
 - `workspaceId` and `nextScratchNumber` are for scratch sources (section 6). Both are optional. Armarium adds `workspaceId` (a random UUID) when the user saves the first scratch source. A missing `nextScratchNumber` means 1.
 - A source can have `"scratch": true`. The default is `false`. The path of a scratch source is in the scratch directory.
-- These are new optional fields, so the schema version stays 1. An older Armarium ignores them and keeps them ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-11-02).
+- `connections` is the list of remote databases ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 3). It is optional. It never contains a password.
+- Version 2 added `connections` and extracts. Armarium reads a version 1 file without a migration, and writes version 2 at the next save. Armarium 0.2.1 and earlier refuse a version 2 file ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-12-07).
 - Armarium ignores unknown fields when it reads the file, and keeps them when it writes the file (forward compatibility).
 
 ### 5.2 Window state

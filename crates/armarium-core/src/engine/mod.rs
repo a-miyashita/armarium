@@ -5,6 +5,7 @@
 //! 02. Architecture, section 6, with the same effect). Page fetches use a separate
 //! read connection, so the grid can scroll while a long operation runs.
 
+mod connections;
 mod edit;
 mod persist;
 mod scratch;
@@ -24,6 +25,7 @@ use crate::fsutil::{self, Fingerprint};
 use crate::ingest::{self, LoadControl, Loaded};
 use crate::model::*;
 use crate::naming::quote_ident;
+use crate::secrets::{self, Secret, SecretStore};
 use crate::workspace::Workspace;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -177,6 +179,7 @@ pub struct Engine {
     inner: Mutex<Inner>,
     reader: Mutex<Connection>,
     interrupt: rusqlite::InterruptHandle,
+    secrets: Arc<dyn SecretStore>,
     cancel: Arc<AtomicBool>,
     deadline: Arc<Mutex<Option<Instant>>>,
     fetch: Arc<Mutex<HashMap<TableId, FetchMeta>>>,
@@ -191,6 +194,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Engine {
     pub fn new(cfg: EngineConfig, sink: Arc<dyn EventSink>) -> Result<Engine> {
+        Engine::with_secrets(cfg, sink, secrets::system_store()?)
+    }
+
+    /// `new`, with a different place for the passwords of connections.
+    pub fn with_secrets(
+        cfg: EngineConfig,
+        sink: Arc<dyn EventSink>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Result<Engine> {
         let session = SessionFile::create(&cfg.temp_dir)?;
         let conn = db::open_write(session.path(), &cfg.db)?;
         let sandbox = Sandbox::install(&conn)?;
@@ -230,6 +242,7 @@ impl Engine {
             inner: Mutex::new(inner),
             reader: Mutex::new(reader),
             interrupt,
+            secrets,
             cancel,
             deadline,
             fetch,
@@ -407,6 +420,36 @@ impl Engine {
     /// automatically. Returns the tables that another program changed.
     pub fn check_external_changes(&self) -> Result<Vec<TableId>> {
         self.run(|i| i.check_external_changes())
+    }
+
+    // ----- Connections -----
+
+    pub fn list_connections(&self) -> Result<Vec<ConnectionInfo>> {
+        self.run(|i| Ok(i.connection_infos()))
+    }
+
+    /// Adds a connection. `password: None` stores no password.
+    pub fn add_connection(
+        &self,
+        settings: ConnectionSettings,
+        password: Option<Secret>,
+    ) -> Result<ConnectionInfo> {
+        self.run(|i| i.add_connection(&*self.secrets, settings, password))
+    }
+
+    /// Changes a connection. `password: None` keeps the stored password.
+    pub fn update_connection(
+        &self,
+        id: &str,
+        settings: ConnectionSettings,
+        password: Option<Secret>,
+    ) -> Result<ConnectionInfo> {
+        self.run(|i| i.update_connection(&*self.secrets, id, settings, password))
+    }
+
+    /// Removes a connection and its password.
+    pub fn remove_connection(&self, id: &str) -> Result<()> {
+        self.run(|i| i.remove_connection(&*self.secrets, id))
     }
 
     // ----- Grid -----

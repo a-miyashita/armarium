@@ -45,6 +45,8 @@ pub enum CoreError {
     UnsupportedFormat(String),
     #[error("cannot read the file: {0}")]
     Parse(String),
+    #[error("cannot use the credential store: {0}")]
+    CredentialStore(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("internal error: {0}")]
@@ -70,6 +72,7 @@ impl CoreError {
             CoreError::Cancelled => "CANCELLED",
             CoreError::UnsupportedFormat(_) => "UNSUPPORTED_FORMAT",
             CoreError::Parse(_) => "PARSE_ERROR",
+            CoreError::CredentialStore(_) => "CREDENTIAL_STORE",
             CoreError::Io(_) => "IO_ERROR",
             CoreError::Internal(_) => "INTERNAL",
         }
