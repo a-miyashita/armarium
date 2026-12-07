@@ -83,6 +83,31 @@ fn default_row_limit() -> u64 {
     1000
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum RemoteTableKind {
+    Table,
+    View,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteTable {
+    pub name: String,
+    pub kind: RemoteTableKind,
+}
+
+/// A schema of a remote database with its tables and views.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteSchema {
+    pub name: String,
+    pub tables: Vec<RemoteTable>,
+}
+
 /// A connection for the tree and the connection dialog.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

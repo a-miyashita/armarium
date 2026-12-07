@@ -8,6 +8,8 @@ pub mod fsutil;
 pub mod ingest;
 pub mod model;
 pub mod naming;
+#[cfg(feature = "remote")]
+pub mod remote;
 pub mod secrets;
 pub mod sql;
 pub mod workspace;

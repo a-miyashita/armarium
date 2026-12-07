@@ -64,6 +64,29 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # Docker is available only on the Linux runners, so the tests with a real PostgreSQL run here.
+  postgres:
+    name: Remote databases (PostgreSQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The "session" feature of rusqlite runs bindgen.
+      - name: Install libclang
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+
+      - name: Start PostgreSQL
+        run: scripts/test-postgres.sh start
+
+      - name: Tests of armarium-core with PostgreSQL
+        run: scripts/test-postgres.sh test
+
   frontend:
     name: Frontend
     runs-on: ubuntu-latest

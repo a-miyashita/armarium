@@ -47,6 +47,14 @@ pub enum CoreError {
     Parse(String),
     #[error("cannot use the credential store: {0}")]
     CredentialStore(String),
+    #[error("cannot connect: {0}")]
+    RemoteConnect(String),
+    /// An error of the remote server. `position` is the character (from 1) in the SQL text.
+    #[error("{message}")]
+    Remote {
+        message: String,
+        position: Option<u32>,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("internal error: {0}")]
@@ -73,6 +81,8 @@ impl CoreError {
             CoreError::UnsupportedFormat(_) => "UNSUPPORTED_FORMAT",
             CoreError::Parse(_) => "PARSE_ERROR",
             CoreError::CredentialStore(_) => "CREDENTIAL_STORE",
+            CoreError::RemoteConnect(_) => "REMOTE_CONNECT",
+            CoreError::Remote { .. } => "REMOTE_ERROR",
             CoreError::Io(_) => "IO_ERROR",
             CoreError::Internal(_) => "INTERNAL",
         }
