@@ -108,6 +108,26 @@ pub struct RemoteSchema {
     pub tables: Vec<RemoteTable>,
 }
 
+/// Where an extract came from (10. Remote sources and extracts, section 2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Provenance {
+    pub connection_id: ConnectionId,
+    /// The name of the connection at the time of the fetch.
+    pub connection_name: String,
+    pub sql: String,
+    /// The row limit for SQL without its own limit. `null` is "All rows". Refresh uses it again.
+    #[ts(type = "number | null")]
+    pub row_limit: Option<u64>,
+    /// The time of the fetch (RFC 3339, UTC).
+    pub fetched_at: String,
+    #[ts(type = "number")]
+    pub rows: u64,
+    /// The fetch stopped at a row limit. More rows can exist on the remote side.
+    pub truncated: bool,
+}
+
 /// A connection for the tree and the connection dialog.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

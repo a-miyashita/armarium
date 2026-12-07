@@ -3,6 +3,7 @@
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod extract;
 pub mod format;
 pub mod fsutil;
 pub mod ingest;

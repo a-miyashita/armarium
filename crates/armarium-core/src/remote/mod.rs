@@ -6,23 +6,14 @@ pub mod limit;
 pub mod postgres;
 
 use crate::error::Result;
-use crate::model::{CellValue, ConnectionKind, ConnectionSettings, LogicalType, RemoteSchema};
+pub use crate::extract::RemoteColumn;
+use crate::model::{CellValue, ConnectionKind, ConnectionSettings, RemoteSchema};
 use crate::secrets::Secret;
 use limit::Plan;
 use std::sync::atomic::AtomicBool;
 
 /// The number of rows in one batch (M8-0 measured 1,000, 10,000, and 50,000).
 pub const BATCH_ROWS: u64 = 10_000;
-
-/// A column of a remote result.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RemoteColumn {
-    /// The name from the server. It can be empty or a duplicate.
-    pub name: String,
-    /// The type name of the server, for example `timestamptz`.
-    pub remote_type: String,
-    pub logical_type: LogicalType,
-}
 
 /// Receives the rows of a remote query.
 pub trait RowSink {
