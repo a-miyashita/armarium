@@ -1,7 +1,7 @@
 # 08. MCP server
 
 - Status: Draft
-- Last updated: 2026-11-02
+- Last updated: 2026-12-07
 
 ## 1. Overview
 
@@ -46,7 +46,7 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 | Tool | Description | Writes |
 |---|---|---|
-| `list_sources` | List the registered sources and tables (SQL name, path, type, load state, and `scratch` for a scratch source) | - |
+| `list_sources` | List the registered sources and tables (SQL name, path, type, load state, `scratch` for a scratch source, and `extract` for an extract: connection, SQL, fetch time, number of rows, and `truncated`) | - |
 | `describe_table` | Column names, logical types, number of rows, and a sample of the first 5 rows | - |
 | `read_rows` | Get rows of a table with `offset` and `limit` | - |
 | `query` | Run a query (SELECT) and return the result | - |
@@ -55,7 +55,7 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 | `save_table` | Save the working copy to the file | ✔ |
 | `discard_changes` | Discard the working copy and read the file again | ✔ |
 | `register_source` | Register a file (only in the `--allow-dir` directories) | ✔ |
-| `unregister_source` | Unregister a source. The file is not deleted, except for a scratch source: its file is deleted. Input: `source` (the SQL name of a table of the source, or the source ID). | ✔ |
+| `unregister_source` | Unregister a source. The file is not deleted, except for a scratch source and an extract: their files are deleted. Input: `source` (the SQL name of a table of the source, or the source ID). | ✔ |
 | `export_result` | Run a SELECT statement and write all rows to CSV, TSV, or XLSX (only in the `--allow-dir` directories). Input: `sql`, `path`. | ✔ |
 
 ### 3.1 Example input and output
@@ -69,19 +69,21 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
   "columns": [{ "name": "部署", "type": "text" }, { "name": "合計", "type": "integer" }],
   "rows": [["営業", 1200000], ["開発", 800000]],
   "row_count": 2,
-  "truncated": false
+  "truncated": false,
+  "truncated_extracts": []
 }
 ```
 
 - The server returns the output as `structuredContent` (JSON) and also as a Markdown table with the same contents (for compatibility with clients).
 - When `truncated` is `true`, the text tells the agent to add `LIMIT` or to use `export_result`.
+- `truncated_extracts` lists the extracts that the query reads and that stopped at a row limit ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.5). The text warns the agent that totals and joins can be wrong. `export_result` gives the same list.
 
 ### 3.2 Tool annotations
 
 - Read tools: `readOnlyHint: true`
 - `execute`, `discard_changes`: `destructiveHint: false` (the file does not change), `idempotentHint: false`
 - `save_table`: `destructiveHint: true` (the file is overwritten)
-- `unregister_source`: `destructiveHint: true` (the file of a scratch source is deleted)
+- `unregister_source`: `destructiveHint: true` (the file of a scratch source or an extract is deleted)
 
 ## 4. Resources and prompts
 
@@ -95,7 +97,8 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 - The SQL sandbox is the same as in the GUI ([ADR-0009](../adrs/0009-sql-sandbox.md)).
 - Only two tools write files: `save_table` (overwrites a registered file) and `export_result` (in the `--allow-dir` directories).
-- One tool deletes a file: `unregister_source`, and only for a scratch source. A scratch file is in a directory that Armarium owns ([04. Workspace](04-workspace.md), section 6), so this is outside `--allow-dir` by design.
+- One tool deletes a file: `unregister_source`, and only for a scratch source or an extract. These files are in directories that Armarium owns ([04. Workspace](04-workspace.md), section 6), so this is outside `--allow-dir` by design.
+- The MCP server does not connect to remote databases. It reads extracts as local tables. They are read-only.
 - The MCP server has no tool that creates a scratch source. An agent that needs the whole result as a file uses `export_result`. (We can add a tool later if there is a need.)
 - The MCP server does not run the cleanup of the scratch directory. Only the GUI does.
 - If `save_table` detects an external change, it fails. (There is no overwrite confirmation as in the GUI.) The agent must call `discard_changes` and try again.

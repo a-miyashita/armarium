@@ -127,13 +127,31 @@ fn cell_json(v: &CellValue) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
-/// Columns, rows, total number of rows, and the result ID of a query.
-type Selected = (
-    Vec<armarium_core::model::ResultColumn>,
-    Vec<Vec<CellValue>>,
-    u64,
-    u32,
-);
+/// The result of a query.
+struct Selected {
+    columns: Vec<armarium_core::model::ResultColumn>,
+    rows: Vec<Vec<CellValue>>,
+    /// The total number of rows.
+    total: u64,
+    result_id: u32,
+    /// The truncated extracts that the query reads.
+    truncated_extracts: Vec<String>,
+}
+
+/// A warning for the agent. Empty if all extracts are complete.
+fn truncated_warning(extracts: &[String]) -> String {
+    if extracts.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nWarning: the extract {} is truncated (the fetch stopped at a row limit). Totals and joins can be wrong.",
+        extracts
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
 
 fn rows_json(rows: &[Vec<CellValue>]) -> Value {
     Value::Array(
@@ -245,22 +263,32 @@ impl Armarium {
                 None => Ok(run),
             }
         })?;
-        let mut ids: Vec<u32> = run
+        let mut results: Vec<(u32, Vec<String>)> = run
             .results
-            .iter()
+            .into_iter()
             .filter_map(|r| match r {
-                StatementResult::Rows { result_id, .. } => Some(*result_id),
+                StatementResult::Rows {
+                    result_id,
+                    truncated_extracts,
+                    ..
+                } => Some((result_id, truncated_extracts)),
                 _ => None,
             })
             .collect();
-        let last = ids
+        let (result_id, truncated_extracts) = results
             .pop()
             .ok_or_else(|| CoreError::InvalidArgument("the SQL has no SELECT statement".into()))?;
-        for id in ids {
+        for (id, _) in results {
             let _ = engine.close_view(id);
         }
-        let (cols, rows, total) = engine.result_values(last, 0, limit as u32)?;
-        Ok((cols, rows, total, last))
+        let (columns, rows, total) = engine.result_values(result_id, 0, limit as u32)?;
+        Ok(Selected {
+            columns,
+            rows,
+            total,
+            result_id,
+            truncated_extracts,
+        })
     }
 
     fn table_id(engine: &Engine, name: &str) -> Result<TableId, CoreError> {
@@ -293,11 +321,21 @@ impl Armarium {
                                 format!("error {code}")
                             }
                         };
+                        let provenance = s.extract.as_ref().and_then(|x| x.provenance.as_ref());
+                        let file = match provenance {
+                            Some(p) => format!(
+                                "extract from {}, fetched {}, {} rows{}",
+                                p.connection_name,
+                                p.fetched_at,
+                                p.rows,
+                                if p.truncated { " (truncated)" } else { "" }
+                            ),
+                            None if s.scratch => format!("{} (scratch)", s.path),
+                            None => s.path.clone(),
+                        };
                         md.push_str(&format!(
-                            "| {} | {}{} | {} | {} |\n",
+                            "| {} | {file} | {} | {} |\n",
                             t.sql_name,
-                            s.path,
-                            if s.scratch { " (scratch)" } else { "" },
                             t.sheet.clone().unwrap_or_default(),
                             state
                         ));
@@ -420,14 +458,20 @@ impl Armarium {
                     .map(|m| m as usize)
                     .unwrap_or(o.max_rows)
                     .min(o.max_rows);
-                let (cols, rows, total, id) = Self::select(e, o, &args.sql, limit)?;
-                let _ = e.close_view(id);
-                Ok((cols, rows, total))
+                let r = Self::select(e, o, &args.sql, limit)?;
+                let _ = e.close_view(r.result_id);
+                Ok(r)
             })
             .await;
         Ok(match r {
             Err(e) => core_error(e),
-            Ok((cols, rows, total)) => {
+            Ok(Selected {
+                columns: cols,
+                rows,
+                total,
+                truncated_extracts,
+                ..
+            }) => {
                 let headers: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
                 let truncated = (rows.len() as u64) < total;
                 let mut md = markdown_table(&headers, &rows);
@@ -439,12 +483,14 @@ impl Armarium {
                 } else {
                     md.push_str(&format!("\n{total} rows."));
                 }
+                md.push_str(&truncated_warning(&truncated_extracts));
                 ok(
                     json!({
                         "columns": cols.iter().map(|c| json!({"name": c.name, "type": c.logical_type})).collect::<Vec<_>>(),
                         "rows": rows_json(&rows),
                         "row_count": total,
                         "truncated": truncated,
+                        "truncated_extracts": truncated_extracts,
                     }),
                     md,
                 )
@@ -689,8 +735,8 @@ impl Armarium {
         })
     }
 
-    /// Unregister a source. The file is not deleted, except for a scratch source: Armarium owns
-    /// its file and deletes it.
+    /// Unregister a source. The file is not deleted, except for a scratch source and an extract:
+    /// Armarium owns these files and deletes them.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
@@ -706,17 +752,20 @@ impl Armarium {
                     Ok(id) => e.table_info(id)?.source_id,
                     Err(_) => args.source.clone(),
                 };
-                let scratch = e.list_sources()?.iter().any(|s| s.id == sid && s.scratch);
+                let owned = e
+                    .list_sources()?
+                    .iter()
+                    .any(|s| s.id == sid && (s.scratch || s.extract.is_some()));
                 e.remove_source(&sid)?;
-                Ok((sid, scratch))
+                Ok((sid, owned))
             })
             .await;
         Ok(match r {
             Err(e) => core_error(e),
-            Ok((sid, scratch)) => ok(
-                json!({ "source_id": sid, "file_deleted": scratch }),
-                if scratch {
-                    "Unregistered the scratch source and deleted its file.".into()
+            Ok((sid, owned)) => ok(
+                json!({ "source_id": sid, "file_deleted": owned }),
+                if owned {
+                    "Unregistered the source and deleted its file.".into()
                 } else {
                     "Unregistered the source. The file was not deleted.".into()
                 },
@@ -738,18 +787,22 @@ impl Armarium {
         let r = self
             .blocking(move |e, o| {
                 let path = Self::check_path(o, &args.path, false)?;
-                let (_, _, total, id) = Self::select(e, o, &args.sql, 0)?;
-                let r = e.export_result(id, &path, ExportFormat::for_path(&path));
-                let _ = e.close_view(id);
+                let s = Self::select(e, o, &args.sql, 0)?;
+                let r = e.export_result(s.result_id, &path, ExportFormat::for_path(&path));
+                let _ = e.close_view(s.result_id);
                 r?;
-                Ok((path, total))
+                Ok((path, s.total, s.truncated_extracts))
             })
             .await;
         Ok(match r {
             Err(e) => core_error(e),
-            Ok((path, total)) => ok(
-                json!({ "path": path, "row_count": total }),
-                format!("Wrote {total} rows to {}.", path.display()),
+            Ok((path, total, cut)) => ok(
+                json!({ "path": path, "row_count": total, "truncated_extracts": cut }),
+                format!(
+                    "Wrote {total} rows to {}.{}",
+                    path.display(),
+                    truncated_warning(&cut)
+                ),
             ),
         })
     }
@@ -817,15 +870,15 @@ impl Armarium {
             timeout: Duration::from_secs(120),
             max_rows: 10_000,
         };
-        let (cols, rows, _, rid) = Self::select(e, &opts, &sql, 10_000)?;
-        let _ = e.close_view(rid);
-        let headers: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
+        let s = Self::select(e, &opts, &sql, 10_000)?;
+        let _ = e.close_view(s.result_id);
+        let headers: Vec<String> = s.columns.iter().map(|c| c.name.clone()).collect();
         Ok(format!(
             "Table `{}` has {} rows and {} columns.\n\n{}",
             meta.sql_name,
             meta.row_count,
             meta.columns.len(),
-            markdown_table(&headers, &rows)
+            markdown_table(&headers, &s.rows)
         ))
     }
 }
