@@ -1,6 +1,6 @@
 # 10. Remote sources and extracts
 
-- Status: Draft (not implemented; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
+- Status: Draft (implemented in M8, without the parts for workbooks; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
 - Last updated: 2026-12-07
 
 ## 1. Overview
@@ -10,14 +10,6 @@ the user runs a SELECT on a remote database, keeps the result as an **extract**,
 local files in local SQL. Editing remote data is not in the first version.
 
 Repeated jobs (for example, a monthly report) go into workbooks. See [11. Workbooks](11-workbooks.md).
-
-ADR-0017 was accepted on 2026-12-06. At that time, [01. Overview](01-overview.md) (section 3.2) and
-[ADR-0009](../adrs/0009-sql-sandbox.md) (an amendment) changed. These documents change with the M8 tasks
-([09. Roadmap](09-roadmap.md)), when the behavior is implemented:
-
-- [03. UI](03-ui.md): the tree, the tabs, and the SQL editor change as in section 7 of this document.
-- [07. SQL](07-sql.md), section 4.1: a local SELECT keeps at most 1,000,000 rows in its result (section 6).
-- [04. Workspace](04-workspace.md), section 5.1: the new fields of section 3.2 and 5.2.
 
 The spike M8-0 checked the open points of this document. See
 [`spikes/m8-0-postgres`](../../spikes/m8-0-postgres/README.md) for the code and the measurements.
@@ -102,7 +94,7 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
   the cursor refuses it (a statement that is not a query, a data-modifying `WITH`). Armarium shows the
   server error.
 - Armarium keeps one session for each connection while a console or a workbook uses it, and closes it after
-  some idle time.
+  5 minutes without use.
 - Cancel does two things: it sends a cancel request to the server (PostgreSQL: `CancelRequest`), and it
   stops the fetch loop before the next batch. The old extract stays (section 5.2).
 
@@ -129,11 +121,12 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
   statements are not available in the first version.
 - If the result is truncated and the SQL has `ORDER BY` but no `LIMIT`, the console shows a hint: "Add
   LIMIT to the SQL. The server sorts all rows before it sends the first row."
-- "Add to workbook…" moves the query into a workbook ([11. Workbooks](11-workbooks.md), section 6).
+- If the server reports the position of an error, the cursor of the editor moves there.
+- "Add to workbook…" moves the query into a workbook (M9, [11. Workbooks](11-workbooks.md), section 6).
 
 ### 4.2 Local console
 
-- Same as the SQL editor of today ([07. SQL](07-sql.md)). It sees files, scratch sources, and extracts.
+- For local SQL, see [07. SQL](07-sql.md). It sees files, scratch sources, and extracts.
 - It cannot reach a remote database. To use new remote data, the user makes an extract first.
 - If a result uses a truncated extract, the result shows the truncated warning (section 5.5).
 
@@ -221,7 +214,7 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 |---|---|
 | Open (click in the tree) | A table tab, read-only. The top of the tab shows the provenance. |
 | Refresh | Run the same SQL with the same parameter values again, and replace the extract. |
-| Open source console | Open the console (or the workbook) that owns the extract. |
+| Open source console | Open the console (or the workbook) that owns the extract. If the console is closed, Armarium opens it again with the SQL, the name, and the row limit of the extract. |
 | Duplicate as scratch | Make an editable scratch source with the same rows ([04. Workspace](04-workspace.md), section 6). |
 | Export… | As for other tables. |
 | Rename | Change the SQL name. For a workbook extract, the workbook file changes too. |
@@ -235,6 +228,12 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 - The tree shows "1,000+ truncated" next to the name. The table tab shows a warning: "Truncated: 1,000 of more
   rows. Totals and joins with this extract can be wrong." with "Extract all rows" and "Count rows on
   <connection>".
+- "Extract all rows" runs the SQL again without its top-level `LIMIT` and without a row limit, and replaces the
+  extract. An `OFFSET` stays. Armarium keeps the new SQL text in the provenance.
+- "Count rows on <connection>" runs `SELECT count(*)` over the SQL without its top-level `LIMIT`. It does not change
+  the extract.
+- If Armarium cannot parse the SQL, it does not guess: both operations fail, and the message points to the source
+  console.
 - A local result that reads a truncated extract shows the same warning above the result.
 
 ### 5.6 Peek extracts

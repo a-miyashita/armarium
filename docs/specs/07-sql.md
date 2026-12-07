@@ -62,7 +62,7 @@ For details, see [ADR-0010](../adrs/0010-sql-naming.md).
   - The MCP server has no such limit, because `export_result` writes all rows. Its timeout stops large queries.
 - If the query reads a truncated extract, the result shows a warning with the name of the extract ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.5).
 - Armarium sets the logical type of each result column from the value types (`typeof`). If the result contains an original column as it is, the result column gets the logical type of the original column.
-- When the user closes the query tab, Armarium drops the result table.
+- When the user runs the console again or closes it, Armarium drops the result table.
 - Operations on a result: export to CSV or XLSX, save as scratch, copy to the clipboard.
   - Export writes a file that the user names. Nothing is registered.
   - "Save as scratch" writes the whole result to a CSV file in the scratch directory of the workspace, with an automatic name (`scratch_01`, `scratch_02`, …), and registers it as a source in the "Scratch" group. The user does not choose a file name. The SQL name is the file name, so the next query can use `SELECT … FROM scratch_01`. For details, see [04. Workspace](04-workspace.md), section 6.

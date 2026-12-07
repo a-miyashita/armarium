@@ -123,7 +123,7 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 
 ### M8 Remote sources and extracts
 
-For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md).
+For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md). M8 is implemented (2026-12-07). The WORKBOOKS group of the tree comes with M9.
 
 | ID | Task | Depends on |
 |---|---|---|
