@@ -236,6 +236,12 @@ fn row_limits() {
         }
     }
     assert_eq!(run(&mut s, &series(25_000), None).unwrap().0.batches, 3);
+
+    // The fetch stops at the limit. It does not read the rest of a very large result.
+    let started = Instant::now();
+    let (_, f) = run(&mut s, "SELECT generate_series(1, 1000000000)", Some(1000)).unwrap();
+    assert_eq!((f.rows, f.truncated), (1000, true));
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

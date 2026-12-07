@@ -257,7 +257,8 @@ impl Session for PgSession {
             if keep > 0 {
                 sink.rows(batch)?;
             }
-            if got < want {
+            // The limit is reached, or the result has no more rows.
+            if truncated || got < want {
                 break;
             }
         }
