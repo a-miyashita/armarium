@@ -16,6 +16,7 @@ import {
   tableTab,
   useStore,
 } from "./store";
+import { openWorkbook } from "./workbooks";
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
@@ -72,7 +73,7 @@ export async function removeConnection(connectionId: string) {
 // ----- Consoles -----
 
 /** The names that a new extract cannot use. */
-function usedNames(): string[] {
+export function usedNames(): string[] {
   const s = useStore.getState();
   return [...s.sources.flatMap((x) => x.tables.map((tb) => tb.sqlName)), ...s.consoles.map((c) => c.extractName)];
 }
@@ -122,8 +123,10 @@ export function cancelConsole(id: string) {
   else void api.interrupt();
 }
 
-/** True if a local console runs. The engine runs one local statement at a time. */
+/** True if a local console or a local cell runs. The engine runs one local statement at a time. */
 export function localRunning(s: ReturnType<typeof useStore.getState>): boolean {
+  const cells = Object.values(s.books).flatMap((b) => b.cells);
+  if (cells.some((c) => c.status.state === "running" && c.spec.kind !== "remote")) return true;
   return s.consoles.some((c) => c.connectionId == null && s.runs[c.id]?.running);
 }
 
@@ -214,7 +217,7 @@ async function runRemote(id: string, text: string, from: number) {
 }
 
 /** Reads the new rows of an extract after a run. */
-async function showExtract(tableId: number) {
+export async function showExtract(tableId: number) {
   await refreshSources();
   useStore.getState().setMeta(await api.openTable(tableId));
   if (tableTab(useStore.getState(), tableId)) await refreshView(tableId);
@@ -274,7 +277,7 @@ export function countRows(sourceId: string): Promise<number | undefined> {
   return extractJob(sourceId, (runId) => api.countRemoteRows(sourceId, runId));
 }
 
-/** Opens the console that made an extract. If it is closed, opens it again with the SQL of the extract. */
+/** Opens the console or the workbook that made an extract. If the console is closed, opens it again with the SQL of the extract. */
 export function openSourceConsole(sourceId: string) {
   const s = useStore.getState();
   const source = s.sources.find((x) => x.id === sourceId);
@@ -282,6 +285,10 @@ export function openSourceConsole(sourceId: string) {
   const name = source?.tables[0]?.sqlName;
   if (!p || !name) return;
   const owner = source.extract?.owner;
+  if (owner?.type === "workbook") {
+    void openWorkbook(owner.id);
+    return;
+  }
   const open = s.consoles.find((c) =>
     owner?.type === "peek"
       ? c.connectionId === owner.connectionId && c.peek?.extractName === name
@@ -296,7 +303,8 @@ export function openSourceConsole(sourceId: string) {
   s.addConsole({
     id: owner?.type === "console" ? owner.id : owner ? crypto.randomUUID() : sourceId,
     connectionId: p.connectionId,
-    text: p.sql,
+    // The query of a removed workbook: a console has no parameters, so show the values.
+    text: [...(p.params ?? []).map((x) => `-- :${x.name} = ${x.value}`), p.sql].join("\n"),
     extractName: name,
     rowLimit,
     peek: owner?.type === "peek" ? { extractName: name, table: name } : null,

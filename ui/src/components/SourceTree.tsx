@@ -1,4 +1,4 @@
-// The left pane: local sources and remote connections in a tree (03. UI, section 2).
+// The left pane: local sources, workbooks, and remote connections in a tree (03. UI, section 2).
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { addFiles, openTable, quoteName, relocateSource, reloadTable, renameTable, saveTableAs, unregisterSource } from "../actions";
@@ -18,6 +18,7 @@ import {
   removeConnection,
 } from "../remote";
 import { activeTableId, showError, useStore } from "../store";
+import { activeWorkbook, newWorkbook, openWorkbook, openWorkbookFile, removeWorkbook, workbookName } from "../workbooks";
 import { showMenu, type MenuItem } from "./ContextMenu";
 import { ExportDialog } from "./ExportDialog";
 import { ReadSettingsDialog } from "./ReadSettingsDialog";
@@ -41,7 +42,7 @@ interface Row {
   key: string;
   depth: number;
   label: string;
-  kind?: "section-local" | "section-remote" | "group";
+  kind?: "section-local" | "section-workbooks" | "section-remote" | "group";
   icon?: string;
   status?: string;
   /** A short text on the right. */
@@ -50,6 +51,7 @@ interface Row {
   tip?: string;
   dim?: boolean;
   tableId?: number;
+  workbookId?: string;
   /** Undefined for a row without children. */
   expanded?: boolean;
   toggle?: () => void;
@@ -67,7 +69,9 @@ export function SourceTree() {
   const sources = useStore((s) => s.sources);
   const connections = useStore((s) => s.connections);
   const schemas = useStore((s) => s.schemas);
+  const workbooks = useStore((s) => s.workbooks);
   const active = useStore(activeTableId);
+  const activeBook = useStore(activeWorkbook);
   /** Rows that the user opened or closed. The others have the default state. */
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [focused, setFocused] = useState<string | null>(null);
@@ -184,10 +188,12 @@ export function SourceTree() {
       if (!tb) return;
       const p = s.extract?.provenance;
       const connected = !!p && connections.some((c) => c.id === p.connectionId);
+      const owner = s.extract?.owner;
+      const inWorkbook = owner?.type === "workbook";
       const menu = () => [
         ...sqlItems(tb),
         { label: t("extract.refresh"), action: () => void refreshExtract(s.id), disabled: !connected },
-        { label: t("extract.openConsole"), action: () => openSourceConsole(s.id), disabled: !p },
+        { label: t(inWorkbook ? "extract.openWorkbook" : "extract.openConsole"), action: () => openSourceConsole(s.id), disabled: !p && !inWorkbook },
         { label: t("extract.duplicate"), action: () => void duplicateAsScratch(tb.id), disabled: !p },
         ...(s.extract?.owner?.type === "peek" ? [{ label: t("extract.keep"), action: () => void keepExtract(s.id) }] : []),
         exportItem(tb),
@@ -199,7 +205,7 @@ export function SourceTree() {
           depth: 1,
           label: tb.sqlName,
           icon: "▦",
-          note: p?.truncated ? t("extract.truncatedNote", { rows: p.rows.toLocaleString() }) : p?.connectionName,
+          note: p?.truncated ? t("extract.truncatedNote", { rows: p.rows.toLocaleString() }) : inWorkbook ? workbookName(workbooks, owner.id) : p?.connectionName,
           noteWarn: p?.truncated,
           tip: p
             ? t("extract.tooltip", { name: p.connectionName, time: new Date(p.fetchedAt).toLocaleString(), rows: p.rows.toLocaleString(), sql: p.sql })
@@ -220,6 +226,29 @@ export function SourceTree() {
     group("g-files", t("tree.files"), sources.filter((s) => !s.scratch && !s.extract), fileRows);
     group("g-extracts", t("tree.extracts"), sources.filter((s) => s.extract), extractRows);
     group("g-scratch", t("tree.scratch"), sources.filter((s) => s.scratch), scratchRows);
+
+    out.push({ key: "workbooks", depth: 0, label: t("tree.workbooks"), kind: "section-workbooks" });
+    for (const w of workbooks) {
+      out.push({
+        key: `w${w.id}`,
+        depth: 0,
+        label: w.fileName,
+        workbookId: w.id,
+        note: w.path.slice(0, -w.fileName.length - 1),
+        status: w.exists ? "" : "⚠",
+        tip: w.path + (w.exists ? "" : `\n${t("tree.missing")}`),
+        open: () => void openWorkbook(w.id),
+        menu: () => [
+          { label: t("sql.open"), action: () => void openWorkbook(w.id) },
+          { label: t("tree.showInExplorer"), action: () => void api.showInExplorer(w.path).catch(showError) },
+          { separator: true },
+          { label: t("tree.unregister"), action: () => void removeWorkbook(w.id) },
+        ],
+        remove: () => void removeWorkbook(w.id),
+      });
+    }
+    out.push({ key: "w-open", depth: 0, label: `+ ${t("workbook.open")}`, dim: true, open: () => void openWorkbookFile() });
+    out.push({ key: "w-new", depth: 0, label: `+ ${t("workbook.new")}`, dim: true, open: () => void newWorkbook(true) });
 
     if (connections.length) out.push({ key: "remote", depth: 0, label: t("tree.remote"), kind: "section-remote" });
     for (const { id, settings: c } of connections) {
@@ -285,7 +314,9 @@ export function SourceTree() {
       }
     }
     return out;
-  }, [sources, connections, schemas, toggled, t]);
+  }, [sources, connections, schemas, workbooks, toggled, t]);
+
+  const isActive = (r: Row) => (r.tableId != null && r.tableId === active) || (r.workbookId != null && r.workbookId === activeBook);
 
   const onKey = (e: React.KeyboardEvent) => {
     const i = rows.findIndex((r) => r.key === focused);
@@ -335,12 +366,13 @@ export function SourceTree() {
             role="treeitem"
             aria-level={r.depth + 1}
             aria-expanded={r.expanded}
-            aria-selected={r.tableId != null && r.tableId === active}
+            aria-selected={isActive(r)}
             className={[
               "tree-row",
-              r.tableId != null && r.tableId === active ? "active" : "",
+              isActive(r) ? "active" : "",
               focused === r.key ? "focused" : "",
               r.dim ? "dim" : "",
+              r.workbookId ? "book-row" : "",
               r.kind ?? "",
             ].join(" ")}
             style={{ paddingLeft: 8 + r.depth * 16 }}

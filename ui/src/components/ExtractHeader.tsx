@@ -16,6 +16,7 @@ export function ExtractHeader({ source, meta }: { source: SourceInfo; meta: Tabl
   const [count, setCount] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const peek = source.extract?.owner?.type === "peek";
+  const inWorkbook = source.extract?.owner?.type === "workbook";
   // A new fetch makes the count old.
   useEffect(() => setCount(null), [p.fetchedAt, source.id]);
   return (
@@ -32,7 +33,7 @@ export function ExtractHeader({ source, meta }: { source: SourceInfo; meta: Tabl
         <button disabled={busy || !connected} onClick={() => void refreshExtract(source.id)}>
           ↻ {t("extract.refresh")}
         </button>
-        <button onClick={() => openSourceConsole(source.id)}>{t("extract.openConsole")}</button>
+        <button onClick={() => openSourceConsole(source.id)}>{t(inWorkbook ? "extract.openWorkbook" : "extract.openConsole")}</button>
         <button onClick={() => void duplicateAsScratch(meta.id)}>{t("extract.duplicate")}</button>
         <button onClick={() => setExporting(true)}>{t("tree.export")}</button>
       </div>

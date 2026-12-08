@@ -21,11 +21,12 @@ import {
   tableTab,
   useStore,
 } from "./store";
+import { isWorkbook, openWorkbookFile } from "./workbooks";
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
 const FILE_FILTERS = [
-  { name: "CSV, TSV, Excel", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods"] },
+  { name: "CSV, TSV, Excel", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods", "armsql"] },
   { name: "All files", extensions: ["*"] },
 ];
 
@@ -51,6 +52,10 @@ export async function addFiles(paths?: string[]) {
     if (!picked) return;
     list = Array.isArray(picked) ? picked : [picked];
   }
+  const books = list.filter(isWorkbook);
+  for (const path of books) await openWorkbookFile(path);
+  list = list.filter((p) => !isWorkbook(p));
+  if (!list.length) return;
   try {
     const results = await api.addSources(list);
     await refreshSources();

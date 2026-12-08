@@ -146,6 +146,12 @@ button.primary {
   color: var(--accent-fg);
 }
 
+/* A colored button keeps its color, because its text has the matching color. */
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.12);
+}
+
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
@@ -275,6 +281,17 @@ input {
 
 .tree-note.warn {
   color: var(--remote);
+}
+
+/* The folder of a workbook can be long. The file name is more important. */
+.tree-row.book-row .tree-label {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.tree-row.book-row .tree-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tree-row.group {
@@ -470,6 +487,11 @@ input {
   color: var(--source-fg);
 }
 
+.console-toolbar .run:hover:not(:disabled) {
+  background: var(--source);
+  filter: brightness(1.12);
+}
+
 .runs-on {
   padding: 2px 8px;
   border-radius: 4px;
@@ -593,6 +615,192 @@ input {
 .sql-editor .cm-activeLine,
 .sql-editor .cm-activeLineGutter {
   background: color-mix(in srgb, var(--sel) 40%, transparent);
+}
+
+.section-workbooks {
+  color: var(--fg);
+}
+
+.workbook {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.param-bar,
+.run-bar,
+.book-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.param-bar {
+  background: var(--bg-2);
+}
+
+.param-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.param-bar input,
+.param-row input {
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+.param-bar input {
+  width: 130px;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.run-bar .stop {
+  background: var(--remote);
+  border-color: var(--remote);
+  color: var(--remote-fg);
+}
+
+.run-bar .stop:hover:not(:disabled) {
+  background: var(--remote);
+  filter: brightness(1.12);
+}
+
+.book-note {
+  background: var(--remote-bg);
+  color: var(--remote);
+}
+
+.book-note button {
+  color: var(--fg);
+}
+
+.book-note ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cells {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.cell {
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.cell.output {
+  border-style: dashed;
+}
+
+.cell.running {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.cell.error,
+.cell.invalid {
+  border-color: var(--error);
+}
+
+.cell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 5px 8px;
+  background: var(--bg-2);
+}
+
+.cell-source {
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: var(--local-bg);
+  color: var(--local);
+}
+
+.cell.remote .cell-source {
+  background: var(--remote-bg);
+  color: var(--remote);
+}
+
+.cell-target {
+  font-weight: 600;
+}
+
+.state-running {
+  color: var(--accent);
+}
+
+.state-running progress {
+  width: 90px;
+  accent-color: var(--accent);
+}
+
+.state-done {
+  color: var(--local);
+}
+
+.state-error {
+  color: var(--error);
+}
+
+.state-stale {
+  padding: 0 6px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  color: var(--warn);
+}
+
+.cell-editor {
+  border-top: 1px solid var(--border);
+}
+
+.cell-editor .cm-editor {
+  height: auto;
+  max-height: 420px;
+}
+
+.cell-editor .cm-editor:not(.cm-focused) :is(.cm-activeLine, .cm-activeLineGutter) {
+  background: transparent;
+}
+
+.book-text {
+  flex: 1;
+  min-height: 0;
+}
+
+.cell-rows {
+  display: flex;
+  flex-direction: column;
+  height: 300px;
+  border-top: 1px solid var(--border);
+}
+
+.param-row {
+  display: grid;
+  grid-template-columns: 1fr 100px 1fr auto;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.modal fieldset {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
 
 .result-list {

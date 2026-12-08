@@ -2,6 +2,7 @@
 // The types come from Rust through ts-rs (src/bindings).
 import { invoke } from "@tauri-apps/api/core";
 import type { AddSourceResult } from "./bindings/AddSourceResult";
+import type { AddToWorkbook } from "./bindings/AddToWorkbook";
 import type { ConnectionInfo } from "./bindings/ConnectionInfo";
 import type { ConnectionSettings } from "./bindings/ConnectionSettings";
 import type { CompletionTable } from "./bindings/CompletionTable";
@@ -21,6 +22,11 @@ import type { TableDiff } from "./bindings/TableDiff";
 import type { TableInfo } from "./bindings/TableInfo";
 import type { TableMeta } from "./bindings/TableMeta";
 import type { ViewSpec } from "./bindings/ViewSpec";
+import type { WorkbookEdit } from "./bindings/WorkbookEdit";
+import type { WorkbookInfo } from "./bindings/WorkbookInfo";
+import type { WorkbookLiteral } from "./bindings/WorkbookLiteral";
+import type { WorkbookRun } from "./bindings/WorkbookRun";
+import type { WorkbookView } from "./bindings/WorkbookView";
 
 /** An error from the core, with a stable code (02. Architecture, section 7). */
 export class CoreError extends Error {
@@ -103,6 +109,23 @@ export const api = {
   duplicateAsScratch: (tableId: number) => call<ScratchInfo>("duplicate_as_scratch", { tableId }),
   keepExtract: (sourceId: string, name: string, consoleId: string) =>
     call<void>("keep_extract", { sourceId, name, consoleId }),
+  listWorkbooks: () => call<WorkbookInfo[]>("list_workbooks"),
+  /** Returns the ID. `create` writes a new empty workbook first. */
+  addWorkbook: (path: string, create: boolean) => call<string>("add_workbook", { path, create }),
+  removeWorkbook: (workbookId: string, deleteExtracts: boolean) =>
+    call<void>("remove_workbook", { workbookId, deleteExtracts }),
+  /** Opens a workbook, or returns the state of an open one. */
+  openWorkbook: (workbookId: string) => call<WorkbookView>("open_workbook", { workbookId }),
+  closeWorkbook: (workbookId: string, discard: boolean) => call<void>("close_workbook", { workbookId, discard }),
+  editWorkbook: (workbookId: string, edit: WorkbookEdit) => call<WorkbookView>("edit_workbook", { workbookId, edit }),
+  resolveWorkbook: (workbookId: string, keep: boolean) => call<WorkbookView>("resolve_workbook", { workbookId, keep }),
+  /** Saves all workbooks now. Returns the workbooks that could not be saved. */
+  flushWorkbooks: () => call<string[]>("flush_workbooks"),
+  runWorkbook: (workbookId: string, run: WorkbookRun) => call<WorkbookView>("run_workbook", { workbookId, run }),
+  stopWorkbook: (workbookId: string) => call<void>("stop_workbook", { workbookId }),
+  workbookLiterals: (workbookId: string, sql: string) =>
+    call<WorkbookLiteral[]>("workbook_literals", { workbookId, sql }),
+  addToWorkbook: (request: AddToWorkbook) => call<WorkbookView>("add_to_workbook", { request }),
   showInExplorer: (path: string) => call<void>("show_in_explorer", { path }),
   loadUiState: () => call<unknown>("load_ui_state"),
   saveUiState: (state: unknown) => call<void>("save_ui_state", { state }),
