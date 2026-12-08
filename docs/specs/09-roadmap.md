@@ -167,11 +167,11 @@ For the behavior, see [11. Workbooks](11-workbooks.md). M9 is implemented (2026-
 | Q2 | Is more than one workspace necessary? | At the end of M2 |
 | Q3 | Do we also give the difference between NULL and an empty string for CSV? | **Decided for now**: no. An empty field is NULL. The display setting can show NULL. |
 | Q4 | Do we allow temporary views (`CREATE TEMP VIEW`) for work in a query tab? | **Decided for now**: no (ADR-0009). |
-| Q5 | Check the license notices (SQLite: public domain; calamine, umya-spreadsheet, ts-rs: MIT; license of the selected grid) and generate a NOTICE file. | M0 |
+| Q5 | Check the license notices (SQLite: public domain; calamine, umya-spreadsheet, ts-rs: MIT; license of the selected grid) and generate a NOTICE file. | **Done (2026-12-08)**: the release workflow makes `THIRD-PARTY-NOTICES.txt` with `scripts/third-party-notices.mjs` and puts it into the installers. |
 | Q6 | Method of code signing | **Decided for now**: no signing. Distribute an unsigned MSI and `cargo install` (ADR-0016). |
 | Q7 | Accept ADR-0017 (remote sources and extracts) and ADR-0018 (workbooks)? | **Decided (2026-12-06)**: accepted after the spike M8-0. All open questions of documents 10 and 11 were decided on 2026-12-06. |
 
-## 5. Implementation status (2026-10-11)
+## 5. Implementation status (2026-12-08)
 
 | Milestone | Status | Notes |
 |---|---|---|
@@ -181,12 +181,14 @@ For the behavior, see [11. Workbooks](11-workbooks.md). M9 is implemented (2026-
 | M3 | Done | SELECT, DML, `RETURNING`, results, export, history, cancel. |
 | M4 | Done | Sheets in the tree, formula cells are read-only, "Save as" to XLSX or CSV. |
 | M5 | Done except M5-4 | All tools, resources, and the prompt. M5-4 (tests with MCP Inspector and Claude Desktop) is manual. The installer includes `armarium-mcp` as a sidecar (CI). |
-| M6 | Not started | |
+| M6 | Not started | Not in 0.3.0 (decided 2026-12-08). |
 | M7 | Done | M7-1 to M7-10 are implemented and tested in `armarium-core` and `armarium-mcp`. The UI passes the type check. The maintainer checked the screens by hand (2026-11-02). |
+| M8 | Done | The maintainer checked the installer on Windows. |
+| M9 | Done | Checked in a browser with the core and PostgreSQL. |
 
 Known limits of the first implementation:
 
 - The core error messages are in English. The UI translates the titles of the dialogs.
 - Files are decoded in memory (approximately three times the file size).
-- Code signing (Q6, unsigned for now) and the NOTICE file (Q5) are not done.
+- Code signing (Q6, unsigned for now) is not done.
 

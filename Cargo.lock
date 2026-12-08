@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "armarium"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "armarium-core",
  "notify",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "armarium-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "calamine",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "armarium-mcp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "armarium-core",

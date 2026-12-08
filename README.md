@@ -155,4 +155,5 @@ Options: `--workspace <path>`, `--read-only`, `--allow-dir <path>` (more than on
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The installers contain `THIRD-PARTY-NOTICES.txt` with the licenses of the libraries
+(`scripts/third-party-notices.mjs` makes it).

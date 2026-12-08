@@ -79,6 +79,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix ui
 
+      - name: Collect the licenses of the libraries
+        run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
+
       - name: Build armarium-mcp
         run: cargo build --release -p armarium-mcp
 
@@ -133,6 +136,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci --prefix ui
+
+      - name: Collect the licenses of the libraries
+        run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
 
       - name: Build armarium-mcp
         run: cargo build --release -p armarium-mcp
