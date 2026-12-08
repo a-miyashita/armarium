@@ -473,3 +473,20 @@ fn stop_ends_the_current_cell() {
         assert_eq!(states(&w.run(WorkbookRun::All))[4].len(), 1);
     }
 }
+
+#[test]
+fn a_new_extract_name_changes_the_workbook() {
+    let w = wb(JOB);
+    let e = &w.e.engine;
+    w.run(WorkbookRun::All);
+    // Also when the workbook is closed.
+    e.close_workbook(&w.id, false).unwrap();
+    let table = e.list_sources().unwrap()[0].tables[0].id;
+    e.rename_table(table, "sales").unwrap();
+    assert!(e.flush_workbooks().is_empty());
+    let text = std::fs::read_to_string(w.file()).unwrap();
+    assert_eq!(text, JOB.replace("pg -> orders", "pg -> sales"));
+    let cell = w.view().cells[0].id;
+    w.run(WorkbookRun::Cell { cell });
+    assert_eq!(e.list_sources().unwrap().len(), 1);
+}

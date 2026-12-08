@@ -372,7 +372,12 @@ impl Engine {
     }
 
     pub fn rename_table(&self, table: TableId, name: &str) -> Result<TableInfo> {
-        self.run(|i| i.rename_table(table, name))
+        #[cfg(feature = "remote")]
+        let old = self.run(|i| i.table_info(table))?.sql_name;
+        let info = self.run(|i| i.rename_table(table, name))?;
+        #[cfg(feature = "remote")]
+        self.rename_in_workbook(table, &old, &info.sql_name);
+        Ok(info)
     }
 
     pub fn relocate_source(&self, source_id: &str, path: &Path) -> Result<()> {

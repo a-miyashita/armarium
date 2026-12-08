@@ -707,6 +707,41 @@ impl Engine {
         Ok(view)
     }
 
+    /// Changes the name in the workbook that owns an extract, so that the next run replaces this extract.
+    pub(super) fn rename_in_workbook(&self, table: TableId, old: &str, new: &str) {
+        let owner = self.run(|i| Ok(i.ws.source(&i.table(table)?.source_id)?.owner.clone()));
+        let Ok(Some(ExtractOwner::Workbook { id })) = owner else {
+            return;
+        };
+        let rename = || {
+            let view = self.open_workbook(&id)?;
+            for c in view.cells {
+                let CellSpec::Remote {
+                    connection,
+                    target,
+                    limit,
+                } = c.spec
+                else {
+                    continue;
+                };
+                if naming::fold(&target) == naming::fold(old) {
+                    let spec = CellSpec::Remote {
+                        connection,
+                        target: new.to_string(),
+                        limit,
+                    };
+                    self.edit_workbook(&id, WorkbookEdit::SetCell { cell: c.id, spec })?;
+                }
+            }
+            Ok::<_, CoreError>(())
+        };
+        // The extract has its new name already. Without the workbook file, there is nothing more to do.
+        if let Err(e) = rename() {
+            tracing::warn!("cannot change the extract name in the workbook: {e}");
+        }
+        self.emit_workbook(&id);
+    }
+
     // ----- Runs -----
 
     /// Runs cells from top to bottom. Stops at the first error. The errors are in the cells.
