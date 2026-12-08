@@ -13,6 +13,8 @@ mod persist;
 mod remote;
 mod scratch;
 mod views;
+#[cfg(feature = "remote")]
+mod workbooks;
 
 pub use persist::write_csv_rows;
 pub(crate) use views::extract_alias;
@@ -211,6 +213,13 @@ pub struct Engine {
     secrets: Arc<dyn SecretStore>,
     #[cfg(feature = "remote")]
     remote: remote::Remote,
+    #[cfg(feature = "remote")]
+    books: Mutex<workbooks::Books>,
+    /// For events without the lock of `inner`.
+    #[cfg(feature = "remote")]
+    sink: Arc<dyn EventSink>,
+    #[cfg(feature = "remote")]
+    scratch_idle: Duration,
     cancel: Arc<AtomicBool>,
     deadline: Arc<Mutex<Option<Instant>>>,
     fetch: Arc<Mutex<HashMap<TableId, FetchMeta>>>,
@@ -275,12 +284,18 @@ impl Engine {
         };
         inner.sync_tables();
         Ok(Engine {
+            #[cfg(feature = "remote")]
+            sink: inner.sink.clone(),
+            #[cfg(feature = "remote")]
+            scratch_idle: inner.cfg.scratch_idle,
             inner: Mutex::new(inner),
             reader,
             interrupt,
             secrets,
             #[cfg(feature = "remote")]
             remote: remote::Remote::default(),
+            #[cfg(feature = "remote")]
+            books: Mutex::default(),
             cancel,
             deadline,
             fetch,
@@ -299,6 +314,8 @@ impl Engine {
     /// exits without dropping the engine (the Tauri application does this).
     /// After this call, the engine cannot be used.
     pub fn shutdown(&self) {
+        #[cfg(feature = "remote")]
+        self.stop_all_workbooks();
         self.interrupt();
         #[cfg(feature = "remote")]
         self.cancel_all_remote();
@@ -462,7 +479,10 @@ impl Engine {
     /// files of loaded tables. A loaded table without changes is read again
     /// automatically. Returns the tables that another program changed.
     pub fn check_external_changes(&self) -> Result<Vec<TableId>> {
-        self.run(|i| i.check_external_changes())
+        let r = self.run(|i| i.check_external_changes());
+        #[cfg(feature = "remote")]
+        self.check_workbooks();
+        r
     }
 
     // ----- Connections -----

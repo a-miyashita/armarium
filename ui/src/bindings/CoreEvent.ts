@@ -3,4 +3,4 @@
 /**
  * A change notification from the core to the adapters.
  */
-export type CoreEvent = { "type": "tableChanged", tableId: number, version: number, dirty: boolean, rowCount: number, } | { "type": "workspaceChanged" } | { "type": "progress", task: string, done: number, total: number | null, };
+export type CoreEvent = { "type": "tableChanged", tableId: number, version: number, dirty: boolean, rowCount: number, } | { "type": "workspaceChanged" } | { "type": "workbookChanged", workbookId: string, } | { "type": "progress", task: string, done: number, total: number | null, };

@@ -4,6 +4,8 @@ use crate::db::auth::Readable;
 use crate::engine::{extract_alias, Inner};
 use crate::error::{CoreError, Result};
 use crate::model::*;
+#[cfg(feature = "remote")]
+use crate::naming;
 use rusqlite::ffi;
 use serde::Serialize;
 use std::time::Instant;
@@ -17,6 +19,10 @@ pub struct SqlOptions {
     pub allow_no_undo: bool,
     /// The largest number of rows in a result of a query without a top-level `LIMIT`. `None`: no limit.
     pub row_limit: Option<u64>,
+    /// The values of `:name`. Only a workbook cell has parameters.
+    pub params: Vec<(String, CellValue)>,
+    /// The workbook results that the SQL can read: the name, and the result.
+    pub results: Vec<(String, ViewId)>,
 }
 
 /// The row limit of the GUI for local SQL (07. SQL, section 4.1).
@@ -99,6 +105,109 @@ pub(crate) fn run(inner: &mut Inner, text: &str, opts: &SqlOptions) -> SqlRun {
         results,
         error: None,
     }
+}
+
+/// The result of a local workbook cell.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CellRows {
+    pub result: ViewId,
+    pub rows: u64,
+    pub truncated: bool,
+    pub truncated_extracts: Vec<String>,
+}
+
+/// Runs the SQL of a local workbook cell: one query. It can read `opts.results` by their names.
+#[cfg(feature = "remote")]
+pub(crate) fn run_cell(inner: &mut Inner, text: &str, opts: &SqlOptions) -> Result<CellRows> {
+    let opts = SqlOptions {
+        read_only: true,
+        ..opts.clone()
+    };
+    preload(inner, text)?;
+    let r = create_result_views(inner, &opts.results).and_then(|()| {
+        let one = || CoreError::InvalidArgument("a cell must have one query".into());
+        let (len, result) = run_next(inner, text, 0, &opts)?.ok_or_else(one)?;
+        let Some(StatementResult::Rows {
+            result_id,
+            row_count,
+            truncated,
+            truncated_extracts,
+            ..
+        }) = result
+        else {
+            return Err(one());
+        };
+        let rest = &text[len..];
+        if leading_trivia(rest) < rest.len() {
+            inner.close_view(result_id)?;
+            return Err(CoreError::InvalidArgument(
+                "a cell can have only one statement".into(),
+            ));
+        }
+        Ok(CellRows {
+            result: result_id,
+            rows: row_count,
+            truncated,
+            truncated_extracts,
+        })
+    });
+    inner.sandbox.end();
+    drop_result_views(inner, &opts.results);
+    r
+}
+
+/// Makes a temporary view for each workbook result, with the names of its columns.
+#[cfg(feature = "remote")]
+fn create_result_views(inner: &Inner, results: &[(String, ViewId)]) -> Result<()> {
+    for (name, id) in results {
+        let (columns, _) = inner.result_meta(*id)?;
+        let headers: Vec<String> = columns.into_iter().map(|c| c.name).collect();
+        let names: Vec<String> = naming::column_names(&headers)
+            .iter()
+            .map(|n| naming::quote_ident(n))
+            .collect();
+        let cells: Vec<String> = (0..names.len()).map(|i| format!("c{i}")).collect();
+        inner.conn.execute_batch(&format!(
+            "CREATE TEMP VIEW {} ({}) AS SELECT {} FROM main.\"{}\"",
+            naming::quote_ident(name),
+            names.join(", "),
+            cells.join(", "),
+            crate::engine::result_table_name(*id)
+        ))?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "remote")]
+fn drop_result_views(inner: &Inner, results: &[(String, ViewId)]) {
+    for (name, _) in results {
+        let sql = format!("DROP VIEW IF EXISTS temp.{}", naming::quote_ident(name));
+        if let Err(e) = inner.conn.execute_batch(&sql) {
+            tracing::warn!("cannot drop the view of a workbook result: {e}");
+        }
+    }
+}
+
+/// Binds the parameters of a workbook cell. An unknown name is an error: SQLite would use NULL.
+fn bind(st: &mut rusqlite::Statement<'_>, opts: &SqlOptions) -> Result<()> {
+    for i in 1..=st.parameter_count() {
+        let name = st.parameter_name(i).map(str::to_string);
+        // Without workbook parameters, SQLite uses NULL (a console, or MCP).
+        if opts.params.is_empty() {
+            return Ok(());
+        }
+        let value = name
+            .as_deref()
+            .and_then(|n| n.strip_prefix(':'))
+            .and_then(|n| opts.params.iter().find(|(p, _)| p == n))
+            .ok_or_else(|| {
+                let name = name.clone().unwrap_or_else(|| "?".into());
+                CoreError::InvalidArgument(format!("the parameter {name} is not declared"))
+            })?;
+        st.raw_bind_parameter(i, value.1.to_sql_value())?;
+    }
+    Ok(())
 }
 
 /// The length of whitespace and comments at the start of the text.
@@ -280,8 +389,15 @@ fn split_next(conn: &rusqlite::Connection, rest: &str) -> Result<Option<(usize, 
 }
 
 /// The tables that user SQL can use now: the loaded tables and the attached extracts.
-fn readable(inner: &Inner) -> Readable {
-    let mut out = Readable::default();
+fn readable(inner: &Inner, opts: &SqlOptions) -> Readable {
+    let mut out = Readable {
+        results: opts
+            .results
+            .iter()
+            .map(|(name, id)| (name.clone(), crate::engine::result_table_name(*id)))
+            .collect(),
+        ..Readable::default()
+    };
     for t in inner.tables.values() {
         let Some(d) = &t.data else { continue };
         if d.extract.is_none() {
@@ -336,7 +452,7 @@ fn run_next(
     // Each attempt makes one more table available, so the loop ends.
     let mut pinned = Vec::new();
     let len = loop {
-        inner.sandbox.begin(readable(inner), opts.read_only);
+        inner.sandbox.begin(readable(inner, opts), opts.read_only);
         let r = split_next(&inner.conn, rest);
         let report = inner.sandbox.report();
         inner.sandbox.end();
@@ -385,8 +501,8 @@ struct Prepared {
     truncated_extracts: Vec<String>,
 }
 
-fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
-    inner.sandbox.begin(readable(inner), read_only);
+fn inspect(inner: &Inner, sql: &str, opts: &SqlOptions) -> Result<Prepared> {
+    inner.sandbox.begin(readable(inner, opts), opts.read_only);
     let r = (|| -> Result<Prepared> {
         let st = inner.conn.prepare(sql)?;
         let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
@@ -395,6 +511,18 @@ fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
             let ty = match st.column_metadata(i) {
                 Ok(Some((_, table, column, ..))) => {
                     let (table, column) = (table.to_string_lossy(), column.to_string_lossy());
+                    let result = opts
+                        .results
+                        .iter()
+                        .find(|(_, id)| crate::engine::result_table_name(*id) == table);
+                    if let Some((_, id)) = result {
+                        let i = column
+                            .strip_prefix('c')
+                            .and_then(|n| n.parse::<usize>().ok());
+                        let (columns, _) = inner.result_meta(*id)?;
+                        origin_types.push(i.and_then(|i| columns.get(i)).map(|c| c.logical_type));
+                        continue;
+                    }
                     inner
                         .tables
                         .values()
@@ -513,15 +641,16 @@ fn result_types(
 fn materialize(
     inner: &Inner,
     sql: &str,
-    read_only: bool,
+    opts: &SqlOptions,
     id: ViewId,
     ncols: usize,
 ) -> Result<(u64, u64)> {
     let table = create_result_table(inner, id, ncols)?;
-    inner.sandbox.begin(readable(inner), read_only);
+    inner.sandbox.begin(readable(inner, opts), true);
     let r = (|| -> Result<(u64, u64)> {
         let mut st = inner.conn.prepare(sql)?;
         inner.sandbox.end();
+        bind(&mut st, opts)?;
         let mut rows: Vec<Vec<rusqlite::types::Value>> = Vec::new();
         {
             let mut q = st.raw_query();
@@ -558,7 +687,7 @@ fn materialize(
 }
 
 fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementResult> {
-    let p = inspect(inner, sql, opts.read_only)?;
+    let p = inspect(inner, sql, opts)?;
     if p.readonly {
         if p.names.is_empty() {
             return Err(CoreError::SqlForbidden(
@@ -571,13 +700,13 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             .row_limit
             .filter(|_| !p.explain && !has_top_level_limit(sql));
         let mut total = if p.explain {
-            materialize(inner, sql, true, id, p.names.len())?.0
+            materialize(inner, sql, opts, id, p.names.len())?.0
         } else {
             let table = create_result_table(inner, id, p.names.len())?;
             // The authorizer checks the statement when it is prepared. The session
             // extension runs its own SQL while statements run, so the authorizer is
             // disabled before the statement runs.
-            inner.sandbox.begin(readable(inner), true);
+            inner.sandbox.begin(readable(inner, opts), true);
             inner.sandbox.allow_result_target(Some(table.clone()));
             let st = inner
                 .conn
@@ -587,7 +716,10 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
                 ))
                 .map_err(CoreError::from);
             inner.sandbox.end();
-            let r = st.and_then(|mut st| st.raw_execute().map_err(CoreError::from));
+            let r = st.and_then(|mut st| {
+                bind(&mut st, opts)?;
+                st.raw_execute().map_err(CoreError::from)
+            });
             match r {
                 Ok(n) => n as u64,
                 Err(e) => {
@@ -632,9 +764,8 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
     let target = inner.find_table(&p.writes[0])?;
     let names = p.names.clone();
     let ncols = names.len();
-    let read_only = opts.read_only;
     let (changed, returning) = inner.record_rows(target, opts.allow_no_undo, |i| {
-        i.sandbox.begin(readable(i), read_only);
+        i.sandbox.begin(readable(i, opts), opts.read_only);
         let r = (|| -> Result<(u64, Vec<Vec<rusqlite::types::Value>>)> {
             let st = i.conn.prepare(sql);
             i.sandbox.end();

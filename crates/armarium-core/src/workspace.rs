@@ -4,6 +4,7 @@ use crate::error::{CoreError, Result};
 use crate::fsutil;
 use crate::model::{
     ConnectionId, ConnectionSettings, ExtractOwner, LogicalType, ReadOptions, SourceId, SourceKind,
+    WorkbookId,
 };
 use crate::naming;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct WorkspaceFile {
     pub sources: Vec<SourceEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<ConnectionEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workbooks: Vec<WorkbookEntry>,
     /// Unknown fields. Armarium keeps them when it writes the file.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -42,6 +45,7 @@ impl Default for WorkspaceFile {
             next_scratch_number: None,
             sources: Vec::new(),
             connections: Vec::new(),
+            workbooks: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -109,7 +113,17 @@ pub struct ConnectionEntry {
     pub extra: Map<String, Value>,
 }
 
-/// A sheet of a workbook, as the reader gives it.
+/// A registered workbook: a `.armsql` file (11. Workbooks, section 7).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbookEntry {
+    pub id: WorkbookId,
+    pub path: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A sheet of an Excel file, as the reader gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetListing {
     pub name: String,
@@ -203,6 +217,8 @@ pub struct Workspace {
     removed: HashSet<SourceId>,
     changed_connections: HashSet<ConnectionId>,
     removed_connections: HashSet<ConnectionId>,
+    added_workbooks: HashSet<WorkbookId>,
+    removed_workbooks: HashSet<WorkbookId>,
 }
 
 impl Workspace {
@@ -217,6 +233,8 @@ impl Workspace {
             removed: HashSet::new(),
             changed_connections: HashSet::new(),
             removed_connections: HashSet::new(),
+            added_workbooks: HashSet::new(),
+            removed_workbooks: HashSet::new(),
         };
         if let Some((file, stamp)) = ws.read_disk()? {
             ws.file = file;
@@ -305,6 +323,44 @@ impl Workspace {
         Ok(self.file.connections.remove(pos))
     }
 
+    pub fn workbooks(&self) -> &[WorkbookEntry] {
+        &self.file.workbooks
+    }
+
+    pub fn workbook(&self, id: &str) -> Result<&WorkbookEntry> {
+        self.file
+            .workbooks
+            .iter()
+            .find(|w| w.id == id)
+            .ok_or_else(|| CoreError::NotFound(format!("workbook {id}")))
+    }
+
+    /// Registers a workbook. Returns the ID of the existing entry if the file is registered already.
+    pub fn add_workbook(&mut self, path: &Path) -> Result<WorkbookId> {
+        let path = fsutil::absolute(path)?.to_string_lossy().into_owned();
+        let same = |w: &&WorkbookEntry| fsutil::same_path(&w.path, &path);
+        if let Some(w) = self.file.workbooks.iter().find(same) {
+            return Ok(w.id.clone());
+        }
+        let id = uuid::Uuid::now_v7().to_string();
+        self.added_workbooks.insert(id.clone());
+        self.file.workbooks.push(WorkbookEntry {
+            id: id.clone(),
+            path,
+            extra: Map::new(),
+        });
+        Ok(id)
+    }
+
+    /// Unregisters a workbook. The file does not change.
+    pub fn remove_workbook(&mut self, id: &str) -> Result<()> {
+        self.workbook(id)?;
+        self.file.workbooks.retain(|w| w.id != id);
+        self.added_workbooks.remove(id);
+        self.removed_workbooks.insert(id.to_string());
+        Ok(())
+    }
+
     /// Checks the settings that the user entered. `own` is the connection that changes.
     fn check_connection(
         &self,
@@ -357,6 +413,10 @@ impl Workspace {
     }
 
     /// All table SQL names in the workspace (folded).
+    pub fn has_sql_name(&self, name: &str) -> bool {
+        self.sql_names().contains(&naming::fold(name))
+    }
+
     fn sql_names(&self) -> HashSet<String> {
         let mut set = HashSet::new();
         for s in &self.file.sources {
@@ -495,8 +555,9 @@ impl Workspace {
         Ok(None)
     }
 
-    pub fn set_owner(&mut self, id: &str, owner: ExtractOwner) -> Result<()> {
-        self.source_mut(id)?.owner = Some(owner);
+    /// `None`: nothing can replace the extract any more.
+    pub fn set_owner(&mut self, id: &str, owner: Option<ExtractOwner>) -> Result<()> {
+        self.source_mut(id)?.owner = owner;
         Ok(())
     }
 
@@ -877,6 +938,13 @@ impl Workspace {
                 None => merged.connections.push(ours.clone()),
             }
         }
+        merged
+            .workbooks
+            .retain(|w| !self.removed_workbooks.contains(&w.id));
+        let added = self.file.workbooks.iter();
+        for ours in added.filter(|w| self.added_workbooks.contains(&w.id)) {
+            merged.workbooks.push(ours.clone());
+        }
         let json = serde_json::to_string_pretty(&merged)
             .map_err(|e| CoreError::Internal(e.to_string()))?;
         fsutil::atomic_write(&self.path, |w| {
@@ -892,6 +960,8 @@ impl Workspace {
         self.removed.clear();
         self.changed_connections.clear();
         self.removed_connections.clear();
+        self.added_workbooks.clear();
+        self.removed_workbooks.clear();
         Ok(())
     }
 }

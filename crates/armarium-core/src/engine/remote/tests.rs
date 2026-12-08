@@ -36,11 +36,18 @@ impl Session for Fake {
     fn query(
         &mut self,
         sql: &str,
-        _params: &[ParamValue],
+        params: &[ParamValue],
         plan: Plan,
         cancel: &AtomicBool,
         sink: &mut dyn RowSink,
     ) -> Result<Fetched> {
+        let filled = params
+            .iter()
+            .enumerate()
+            .fold(sql.to_string(), |s, (i, p)| {
+                s.replace(&format!("${}", i + 1), &p.value)
+            });
+        let sql = filled.as_str();
         // `SELECT 1 AS rows_N` gives N rows: SQL that the limit code understands.
         let limit = sql.contains("LIMIT");
         let short;
@@ -99,10 +106,10 @@ impl Session for Fake {
     }
 }
 
-struct Env {
-    dir: tempfile::TempDir,
-    engine: Arc<Engine>,
-    connection: String,
+pub(in crate::engine) struct Env {
+    pub dir: tempfile::TempDir,
+    pub engine: Arc<Engine>,
+    pub connection: String,
     opened: Arc<AtomicUsize>,
 }
 
@@ -119,11 +126,12 @@ fn config(dir: &Path) -> EngineConfig {
         temp_dir: dir.join("tmp"),
         scratch_root: dir.join("scratch"),
         extract_root: dir.join("extracts"),
+        scratch_idle: Duration::ZERO,
         ..EngineConfig::default()
     }
 }
 
-fn env() -> Env {
+pub(in crate::engine) fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(MemoryStore::default());
     let mut engine = Engine::with_secrets(config(dir.path()), Arc::new(NoEvents), store).unwrap();
@@ -163,11 +171,11 @@ impl Env {
         }
     }
 
-    fn run(&self, sql: &str, name: &str, console: &str) -> Result<ExtractResult> {
+    pub fn run(&self, sql: &str, name: &str, console: &str) -> Result<ExtractResult> {
         self.engine.run_remote(&self.request(sql, name, console))
     }
 
-    fn count(&self, name: &str) -> String {
+    pub fn count(&self, name: &str) -> String {
         let sql = format!("SELECT count(*) FROM {name}");
         let run = self.engine.run_sql(&sql, &SqlOptions::default());
         match run.results.first() {
@@ -180,7 +188,7 @@ impl Env {
     }
 
     /// The names of all files in the extract directories.
-    fn files(&self) -> Vec<String> {
+    pub fn files(&self) -> Vec<String> {
         let mut out = Vec::new();
         for d in std::fs::read_dir(self.dir.path().join("extracts")).unwrap() {
             for f in std::fs::read_dir(d.unwrap().path()).unwrap() {
