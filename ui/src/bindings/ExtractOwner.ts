@@ -3,4 +3,4 @@
 /**
  * What made an extract. Only the same owner can replace it (10. Remote sources and extracts, section 5.1).
  */
-export type ExtractOwner = { "type": "console", id: string, } | { "type": "peek", connectionId: string, };
+export type ExtractOwner = { "type": "console", id: string, } | { "type": "peek", connectionId: string, } | { "type": "workbook", id: string, };

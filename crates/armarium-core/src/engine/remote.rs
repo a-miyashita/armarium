@@ -11,6 +11,7 @@ use crate::model::*;
 use crate::naming;
 use crate::remote::{limit, CancelHandle, Fetched, RowSink, Session};
 use crate::secrets::Secret;
+use crate::workbook::params::Positional;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,6 +152,17 @@ fn remove_limit(sql: &str) -> Result<String> {
     })
 }
 
+/// One query on a remote database.
+#[derive(Clone, Copy)]
+struct Query<'a> {
+    connection: &'a str,
+    settings: &'a ConnectionSettings,
+    sql: &'a str,
+    /// Only for a workbook cell (see [`RemoteRun::params`]).
+    params: Option<&'a [ParamValue]>,
+    row_limit: Option<u64>,
+}
+
 /// Where the new file of an extract goes.
 struct Target {
     id: SourceId,
@@ -285,6 +297,7 @@ impl Engine {
                     .owner
                     .clone()
                     .unwrap_or(ExtractOwner::Console { id: s.id.clone() }),
+                params: p.params,
             };
             let target = Target {
                 id: s.id.clone(),
@@ -311,14 +324,14 @@ impl Engine {
         let guard = self.remote.start(run_id)?;
         let settings = self.connection_settings(&p.connection_id)?;
         let mut sink = CountSink::default();
-        self.query(
-            &p.connection_id,
-            &settings,
-            &sql,
-            None,
-            &guard.run,
-            &mut sink,
-        )?;
+        let q = Query {
+            connection: &p.connection_id,
+            settings: &settings,
+            sql: &sql,
+            params: p.params.as_deref(),
+            row_limit: None,
+        };
+        self.query(&q, &guard.run, &mut sink)?;
         sink.0
             .ok_or_else(|| CoreError::Internal("the server gave no number".into()))
     }
@@ -369,8 +382,14 @@ impl Engine {
             progress,
         };
         let fetched_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let id = &req.connection_id;
-        let fetched = self.query(id, settings, &req.sql, req.row_limit, run, &mut sink)?;
+        let q = Query {
+            connection: &req.connection_id,
+            settings,
+            sql: &req.sql,
+            params: req.params.as_deref(),
+            row_limit: req.row_limit,
+        };
+        let fetched = self.query(&q, run, &mut sink)?;
         let writer = sink
             .writer
             .ok_or_else(|| CoreError::Internal("the query gave no columns".into()))?;
@@ -382,6 +401,7 @@ impl Engine {
             fetched_at,
             rows: fetched.rows,
             truncated: fetched.truncated,
+            params: req.params.clone(),
         })?;
         if run.cancel.load(Ordering::SeqCst) {
             return Err(CoreError::Cancelled);
@@ -390,25 +410,38 @@ impl Engine {
     }
 
     /// Runs a query on a session of the connection. `cancel_remote` can stop it.
-    fn query(
-        &self,
-        connection: &str,
-        settings: &ConnectionSettings,
-        sql: &str,
-        row_limit: Option<u64>,
-        run: &Run,
-        sink: &mut dyn RowSink,
-    ) -> Result<Fetched> {
+    fn query(&self, q: &Query, run: &Run, sink: &mut dyn RowSink) -> Result<Fetched> {
+        let Query {
+            connection,
+            settings,
+            sql,
+            ..
+        } = *q;
         tracing::debug!(connection = %settings.name, %sql, "remote query");
+        // The SQL of a console goes to the server as it is.
+        let (text, plan) = match q.params {
+            Some(p) => {
+                let text = Positional::new(sql, p)?;
+                let plan = limit::cell_plan(&text.sql, &text.values, q.row_limit);
+                (text, plan)
+            }
+            None => (Positional::plain(sql), limit::plan(sql, q.row_limit)),
+        };
         let mut session = self.open_session(connection, settings)?;
         *lock(&run.handle) = Some(session.cancel_handle());
-        let r = session.query(sql, limit::plan(sql, row_limit), &run.cancel, sink);
+        let r = session.query(&text.sql, &text.values, plan, &run.cancel, sink);
         *lock(&run.handle) = None;
         // A late cancel request could stop the next query of the session, so do not use it again.
         if !run.cancel.load(Ordering::SeqCst) {
             self.keep_session(connection, settings.clone(), session);
         }
-        r
+        r.map_err(|e| match e {
+            CoreError::Remote { message, position } => CoreError::Remote {
+                message,
+                position: position.map(|p| text.original_position(p)),
+            },
+            e => e,
+        })
     }
 
     /// Cancels a remote run. The old extract stays. Does nothing if the run ended.

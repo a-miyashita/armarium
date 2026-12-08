@@ -7,7 +7,7 @@ pub mod postgres;
 
 use crate::error::Result;
 pub use crate::extract::RemoteColumn;
-use crate::model::{CellValue, ConnectionKind, ConnectionSettings, RemoteSchema};
+use crate::model::{CellValue, ConnectionKind, ConnectionSettings, ParamValue, RemoteSchema};
 use crate::secrets::Secret;
 use limit::Plan;
 use std::sync::atomic::AtomicBool;
@@ -45,10 +45,12 @@ pub trait Session: Send {
     fn schemas(&mut self) -> Result<Vec<RemoteSchema>>;
 
     /// Runs one query and sends its rows to `sink` in batches. Stops at the limit of `plan`.
+    /// `params` are the values of `$1`, `$2`, … in the SQL.
     /// If `cancel` becomes true, the query stops with `Cancelled`.
     fn query(
         &mut self,
         sql: &str,
+        params: &[ParamValue],
         plan: Plan,
         cancel: &AtomicBool,
         sink: &mut dyn RowSink,

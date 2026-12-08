@@ -27,6 +27,7 @@ regex = "1"
 unicode-normalization = "0.1"
 # For the feature "remote"
 postgres = { version = "0.19", optional = true }
+bytes = { version = "1", optional = true }
 tokio-postgres-rustls = { version = "0.14", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "1", optional = true }
@@ -36,7 +37,7 @@ iana-time-zone = { version = "0.1", optional = true }
 [features]
 # Connections to remote databases. The desktop application uses it. The MCP server reads only extracts,
 # so it does not need a database client.
-remote = ["dep:postgres", "dep:tokio-postgres-rustls", "dep:rustls", "dep:webpki-roots", "dep:sqlparser", "dep:iana-time-zone"]
+remote = ["dep:postgres", "dep:bytes", "dep:tokio-postgres-rustls", "dep:rustls", "dep:webpki-roots", "dep:sqlparser", "dep:iana-time-zone"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }

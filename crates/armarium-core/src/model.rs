@@ -110,6 +110,59 @@ pub struct RemoteSchema {
     pub tables: Vec<RemoteTable>,
 }
 
+/// The type of a workbook parameter (11. Workbooks, section 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ParamType {
+    Text,
+    Date,
+    Integer,
+}
+
+/// A workbook parameter with its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ParamValue {
+    pub name: String,
+    pub param_type: ParamType,
+    /// The text as the user wrote it. It can be wrong for the type.
+    pub value: String,
+}
+
+/// What a workbook cell does (11. Workbooks, section 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum CellSpec {
+    /// Runs SQL on a connection and makes an extract.
+    Remote {
+        /// The name of the connection.
+        connection: String,
+        target: String,
+        /// `null`: no row limit.
+        #[ts(type = "number | null")]
+        limit: Option<u64>,
+    },
+    /// Runs SQL in SQLite and makes a workbook result.
+    Local { target: String },
+    /// Writes a workbook result or an extract to a file.
+    Output { name: String, path: String },
+    /// A directive that Armarium does not understand.
+    Invalid { text: String },
+}
+
+/// An error in the text of a workbook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookProblem {
+    /// The line in the file, from 1.
+    pub line: u32,
+    pub message: String,
+}
+
 /// Where an extract came from (10. Remote sources and extracts, section 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +181,9 @@ pub struct Provenance {
     pub rows: u64,
     /// The fetch stopped at a row limit. More rows can exist on the remote side.
     pub truncated: bool,
+    /// Only for a workbook cell: the parameters of the SQL (`:name`). Refresh uses the same values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<ParamValue>>,
 }
 
 /// What made an extract. Only the same owner can replace it (10. Remote sources and extracts, section 5.1).
@@ -140,6 +196,8 @@ pub enum ExtractOwner {
     /// A double-click on a remote table. Each peek of the same table replaces the extract.
     #[serde(rename_all = "camelCase")]
     Peek { connection_id: ConnectionId },
+    /// A cell of a workbook.
+    Workbook { id: String },
 }
 
 /// A query on a remote database. Its result becomes an extract.
@@ -157,6 +215,11 @@ pub struct RemoteRun {
     #[ts(type = "number | null")]
     pub row_limit: Option<u64>,
     pub owner: ExtractOwner,
+    /// Only for a workbook cell: the SQL can use these parameters, and `row_limit` is a limit also for
+    /// SQL with a larger limit of its own.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub params: Option<Vec<ParamValue>>,
 }
 
 /// The result of a remote run.

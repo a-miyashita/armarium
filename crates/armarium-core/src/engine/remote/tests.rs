@@ -36,6 +36,7 @@ impl Session for Fake {
     fn query(
         &mut self,
         sql: &str,
+        _params: &[ParamValue],
         plan: Plan,
         cancel: &AtomicBool,
         sink: &mut dyn RowSink,
@@ -158,6 +159,7 @@ impl Env {
             extract_name: name.into(),
             row_limit: Some(1000),
             owner: ExtractOwner::Console { id: console.into() },
+            params: None,
         }
     }
 
@@ -429,6 +431,7 @@ fn extracts_from_a_real_server() {
             extract_name: "big".into(),
             row_limit: limit,
             owner: ExtractOwner::Console { id: "k".into() },
+            params: None,
         })
     };
     let sql =

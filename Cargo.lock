@@ -126,6 +126,7 @@ dependencies = [
 name = "armarium-core"
 version = "0.2.1"
 dependencies = [
+ "bytes",
  "calamine",
  "chardetng",
  "chrono",

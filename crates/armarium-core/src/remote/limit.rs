@@ -1,5 +1,6 @@
 //! Finds a top-level `LIMIT` or `FETCH FIRST` (spec 10, section 6), and plans the row limit.
 
+use crate::model::{ParamType, ParamValue};
 use sqlparser::ast::{Expr, LimitClause, Query, SetExpr, Statement, Value};
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
@@ -17,18 +18,24 @@ pub enum TopLimit {
 }
 
 pub fn top_level_limit(sql: &str) -> TopLimit {
+    limit_with(sql, &[])
+}
+
+/// `top_level_limit` for SQL with the parameters `$1`, `$2`, …: `LIMIT $1` has a known value.
+fn limit_with(sql: &str, params: &[ParamValue]) -> TopLimit {
     let stmts = match Parser::parse_sql(&PostgreSqlDialect {}, sql) {
         Ok(s) => s,
         Err(e) => return TopLimit::Unknown(e.to_string()),
     };
     match stmts.as_slice() {
-        [Statement::Query(q)] => query_limit(q),
+        [Statement::Query(q)] => query_limit(q, params),
         [_] => TopLimit::Unknown("not a query".into()),
         _ => TopLimit::Unknown(format!("{} statements", stmts.len())),
     }
 }
 
-fn query_limit(q: &Query) -> TopLimit {
+fn query_limit(q: &Query, params: &[ParamValue]) -> TopLimit {
+    let literal = |e: &Expr| literal(e, params);
     let own = match (&q.limit_clause, &q.fetch) {
         (Some(LimitClause::LimitOffset { limit: Some(e), .. }), _) => Some(literal(e)),
         (Some(LimitClause::OffsetCommaLimit { limit, .. }), _) => Some(literal(limit)),
@@ -44,7 +51,7 @@ fn query_limit(q: &Query) -> TopLimit {
     };
     let inner = match q.body.as_ref() {
         // `(SELECT … LIMIT 5)`: the parenthesized query is the whole result.
-        SetExpr::Query(inner) => Some(query_limit(inner)),
+        SetExpr::Query(inner) => Some(query_limit(inner, params)),
         _ => None,
     };
     match (own, inner) {
@@ -55,7 +62,7 @@ fn query_limit(q: &Query) -> TopLimit {
     }
 }
 
-fn literal(e: &Expr) -> TopLimit {
+fn literal(e: &Expr, params: &[ParamValue]) -> TopLimit {
     match e {
         Expr::Value(v) => match &v.value {
             Value::Number(n, _) => n
@@ -63,9 +70,17 @@ fn literal(e: &Expr) -> TopLimit {
                 .map(TopLimit::Rows)
                 .unwrap_or(TopLimit::NotLiteral),
             Value::Null => TopLimit::None, // `LIMIT NULL` is `LIMIT ALL`
+            Value::Placeholder(p) => p
+                .strip_prefix('$')
+                .and_then(|n| n.parse::<usize>().ok()?.checked_sub(1))
+                .and_then(|i| params.get(i))
+                .filter(|p| p.param_type == ParamType::Integer)
+                .and_then(|p| p.value.parse().ok())
+                .map(TopLimit::Rows)
+                .unwrap_or(TopLimit::NotLiteral),
             _ => TopLimit::NotLiteral,
         },
-        Expr::Nested(inner) => literal(inner),
+        Expr::Nested(inner) => literal(inner, params),
         _ => TopLimit::NotLiteral,
     }
 }
@@ -73,7 +88,7 @@ fn literal(e: &Expr) -> TopLimit {
 /// True if the query has a top-level `ORDER BY` and no limit: the server sorts all rows first.
 pub fn sorts_without_limit(sql: &str) -> bool {
     match Parser::parse_sql(&PostgreSqlDialect {}, sql).as_deref() {
-        Ok([Statement::Query(q)]) => q.order_by.is_some() && query_limit(q) == TopLimit::None,
+        Ok([Statement::Query(q)]) => q.order_by.is_some() && query_limit(q, &[]) == TopLimit::None,
         _ => false,
     }
 }
@@ -88,7 +103,7 @@ pub fn without_limit(sql: &str) -> Option<String> {
     let [Statement::Query(q)] = stmts.as_mut_slice() else {
         return None;
     };
-    if query_limit(q) == TopLimit::None {
+    if query_limit(q, &[]) == TopLimit::None {
         return Some(sql.to_string());
     }
     remove_limit(q);
@@ -156,6 +171,21 @@ pub fn plan(sql: &str, default: Option<u64>) -> Plan {
         // Not known: the default limit protects the client. A larger `LIMIT $1` is cut at the default.
         _ => Plan {
             keep: default,
+            sql_limit: false,
+        },
+    }
+}
+
+/// The plan for a workbook cell. `sql` has the parameters `$1`, `$2`, …. The user wrote `limit` for this
+/// cell, so it applies also to SQL with a larger limit of its own.
+pub fn cell_plan(sql: &str, params: &[ParamValue], limit: Option<u64>) -> Plan {
+    match limit_with(sql, params) {
+        TopLimit::Rows(n) if limit.is_none_or(|l| n <= l) => Plan {
+            keep: Some(n),
+            sql_limit: true,
+        },
+        _ => Plan {
+            keep: limit,
             sql_limit: false,
         },
     }
@@ -320,6 +350,35 @@ mod tests {
         // Without a limit, the text stays.
         check("SELECT a -- x\nFROM t", "SELECT a -- x\nFROM t");
         assert_eq!(without_limit("not sql"), Option::None);
+    }
+
+    #[test]
+    fn plans_for_workbook_cells() {
+        let n = |value: &str| {
+            vec![ParamValue {
+                name: "n".into(),
+                param_type: ParamType::Integer,
+                value: value.into(),
+            }]
+        };
+        let sql = "SELECT * FROM t LIMIT $1";
+        let keep = |keep, sql_limit| Plan { keep, sql_limit };
+        assert_eq!(cell_plan(sql, &n("50"), Option::None), keep(Some(50), true));
+        assert_eq!(cell_plan(sql, &n("50"), Some(80)), keep(Some(50), true));
+        assert_eq!(cell_plan(sql, &n("50"), Some(20)), keep(Some(20), false));
+        assert_eq!(cell_plan("SELECT 1", &[], Some(20)), keep(Some(20), false));
+        assert_eq!(
+            cell_plan("SELECT 1", &[], Option::None),
+            keep(Option::None, false)
+        );
+    }
+
+    #[test]
+    fn removes_a_limit_with_a_parameter() {
+        assert_eq!(
+            without_limit("SELECT a FROM t WHERE b >= :d AND c = :n::int LIMIT :n").as_deref(),
+            Some("SELECT a FROM t WHERE b >= :d AND c = :n::INT")
+        );
     }
 
     #[test]

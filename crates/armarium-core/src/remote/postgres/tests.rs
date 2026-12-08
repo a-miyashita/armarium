@@ -69,7 +69,13 @@ impl RowSink for Collect {
 
 fn run(s: &mut PgSession, sql: &str, default: Option<u64>) -> Result<(Collect, Fetched)> {
     let mut out = Collect::default();
-    let f = s.query(sql, plan(sql, default), &AtomicBool::new(false), &mut out)?;
+    let f = s.query(
+        sql,
+        &[],
+        plan(sql, default),
+        &AtomicBool::new(false),
+        &mut out,
+    )?;
     assert_eq!(f.rows, out.rows.len() as u64);
     Ok((out, f))
 }
@@ -360,11 +366,70 @@ fn cancels_a_running_statement() {
     });
     let started = Instant::now();
     let sql = "SELECT pg_sleep(30)";
-    let r = s.query(sql, plan(sql, None), &flag, &mut Collect::default());
+    let r = s.query(sql, &[], plan(sql, None), &flag, &mut Collect::default());
     t.join().unwrap();
     assert!(matches!(r, Err(CoreError::Cancelled)), "{r:?}");
     assert!(started.elapsed() < Duration::from_secs(5));
     // The session is usable after a cancel.
     assert!(!s.is_closed());
     assert_eq!(run(&mut s, "SELECT 1", None).unwrap().1.rows, 1);
+}
+
+#[test]
+#[ignore = "needs PostgreSQL"]
+fn workbook_parameters() {
+    use crate::remote::limit::cell_plan;
+    use crate::workbook::params::Positional;
+    setup(
+        "DROP SCHEMA IF EXISTS t_params CASCADE; CREATE SCHEMA t_params;
+         CREATE TABLE t_params.o AS SELECT n::int AS id, 'c' || n AS label,
+           timestamptz '2026-10-31 23:59:59+09' + (n - 1) * interval '1 second' AS at
+           FROM generate_series(1, 10) n",
+    );
+    let p = |name: &str, param_type, value: &str| ParamValue {
+        name: name.into(),
+        param_type,
+        value: value.into(),
+    };
+    let params = [
+        p("d", ParamType::Date, "2026-11-01"),
+        p("n", ParamType::Integer, "3"),
+        p("t", ParamType::Text, "c5' OR '1'='1"),
+        p("old", ParamType::Date, "1999-12-31"),
+    ];
+    let mut s = connect(&settings()).unwrap();
+    let mut run = |sql: &str, limit| {
+        let q = Positional::new(sql, &params)?;
+        let mut out = Collect::default();
+        let plan = cell_plan(&q.sql, &q.values, limit);
+        let f = s.query(&q.sql, &q.values, plan, &AtomicBool::new(false), &mut out)?;
+        Ok::<_, CoreError>((out.rows, f))
+    };
+    // A date means midnight in the time zone of the session.
+    let (rows, f) = run("SELECT id FROM t_params.o WHERE at >= :d ORDER BY id", None).unwrap();
+    assert_eq!((rows[0][0].clone(), f.rows), (CellValue::Integer(2), 9));
+    // `LIMIT :n` is a limit of the SQL. A smaller limit of the cell wins.
+    let sql = "SELECT id FROM t_params.o WHERE id <> :n::int LIMIT :n";
+    let (_, f) = run(sql, None).unwrap();
+    assert_eq!((f.rows, f.truncated), (3, true));
+    let (_, f) = run(sql, Some(2)).unwrap();
+    assert_eq!((f.rows, f.truncated), (2, true));
+    // Values are never SQL.
+    let (_, f) = run("SELECT id FROM t_params.o WHERE label = :t", None).unwrap();
+    assert_eq!(f.rows, 0);
+    let (rows, _) = run("SELECT :t, :d, :old, :n, 'x:n'", None).unwrap();
+    let text = |s: &str| CellValue::Text(s.into());
+    assert_eq!(
+        rows[0],
+        [
+            text("c5' OR '1'='1"),
+            text("2026-11-01"),
+            text("1999-12-31"),
+            CellValue::Integer(3),
+            text("x:n")
+        ]
+    );
+    // A wrong type is an error of the server.
+    let e = run("SELECT id FROM t_params.o WHERE id = :t", None).unwrap_err();
+    assert!(e.to_string().contains("integer = text"), "{e}");
 }

@@ -180,6 +180,7 @@ async fn extracts_show_their_provenance() {
             fetched_at: "2026-12-07T00:00:00Z".into(),
             rows: 2,
             truncated: true,
+            params: None,
         })
         .unwrap();
     let file = f.path().to_path_buf();
