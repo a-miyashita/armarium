@@ -18,6 +18,17 @@
   --remote: #b23c0a;
   --remote-fg: #ffffff;
   --remote-bg: #fdeee6;
+  --sql-keyword: #770088;
+  --sql-bool: #221199;
+  --sql-number: #116644;
+  --sql-string: #aa1111;
+  --sql-quoted-name: #b93a00;
+  --sql-type: #008055;
+  --sql-comment: #8a4200;
+  --editor-sel: #d7d4f0;
+  --editor-match: #99ff7780;
+  --editor-search: #ffff0054;
+  --editor-search-sel: #ff6a0054;
   color-scheme: light;
   font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
   font-size: var(--font-size);
@@ -43,6 +54,17 @@
     --remote: #fb9a6b;
     --remote-fg: #201008;
     --remote-bg: #44291d;
+    --sql-keyword: #d2a6ff;
+    --sql-bool: #9cc4ff;
+    --sql-number: #a5d6a7;
+    --sql-string: #ffab91;
+    --sql-quoted-name: #ffd180;
+    --sql-type: #6fdcc0;
+    --sql-comment: #b3b3a1;
+    --editor-sel: #264f78;
+    --editor-match: #5a7a3a80;
+    --editor-search: #8a7a0080;
+    --editor-search-sel: #b3560080;
     color-scheme: dark;
   }
 }
@@ -66,6 +88,17 @@
   --remote: #fb9a6b;
   --remote-fg: #201008;
   --remote-bg: #44291d;
+  --sql-keyword: #d2a6ff;
+  --sql-bool: #9cc4ff;
+  --sql-number: #a5d6a7;
+  --sql-string: #ffab91;
+  --sql-quoted-name: #ffd180;
+  --sql-type: #6fdcc0;
+  --sql-comment: #b3b3a1;
+  --editor-sel: #264f78;
+  --editor-match: #5a7a3a80;
+  --editor-search: #8a7a0080;
+  --editor-search-sel: #b3560080;
   color-scheme: dark;
 }
 
