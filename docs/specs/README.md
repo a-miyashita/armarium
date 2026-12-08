@@ -17,7 +17,7 @@ The goal is that AI agents can also use Armarium as an MCP server.
 | 07 | [SQL](07-sql.md) | Supported SQL, table names, and how Armarium runs queries and shows results |
 | 08 | [MCP server](08-mcp-server.md) | MCP tools and operation modes |
 | 09 | [Roadmap](09-roadmap.md) | Milestones, tasks, and dependencies |
-| 10 | [Remote sources and extracts](10-remote-sources-and-extracts.md) | Connections to remote databases (PostgreSQL first), consoles, extracts, and row limits (proposal) |
+| 10 | [Remote sources and extracts](10-remote-sources-and-extracts.md) | Connections to remote databases (PostgreSQL first), consoles, extracts, and row limits |
 | 11 | [Workbooks](11-workbooks.md) | Repeatable jobs in `.armsql` files: parameters, cells, and outputs (proposal) |
 
 For the design decisions, see the [ADR index](../adrs/README.md).

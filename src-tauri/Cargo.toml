@@ -25,7 +25,7 @@ include = [
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-armarium-core = { workspace = true }
+armarium-core = { workspace = true, features = ["remote"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { workspace = true }

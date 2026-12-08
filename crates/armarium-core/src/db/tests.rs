@@ -1,6 +1,6 @@
 //! Spikes M0-5 (session extension with rowid tables) and M0-7 (authorizer).
 
-use super::auth::Sandbox;
+use super::auth::{Readable, Sandbox};
 use super::changeset::{self, Recorder};
 use super::*;
 
@@ -78,8 +78,15 @@ fn session_undo_and_redo_with_rowid_tables() {
     assert_eq!(dump(&conn), after);
 }
 
+fn tables() -> Readable {
+    Readable {
+        working: vec!["sales".into()],
+        extracts: vec![("__arm_ext_2".into(), "orders".into())],
+    }
+}
+
 fn check(conn: &Connection, sb: &Sandbox, sql: &str) -> std::result::Result<Vec<String>, String> {
-    sb.begin(["sales".to_string()], false);
+    sb.begin(tables(), false);
     let r = conn.prepare(sql).map(|_| ());
     let rep = sb.report();
     sb.end();
@@ -158,7 +165,7 @@ fn authorizer_refuses_dangerous_statements() {
     }
     // VACUUM has no authorizer code. The statement classifier refuses it
     // (a statement that is not read-only must write exactly one working table).
-    sb.begin(["sales".to_string()], false);
+    sb.begin(tables(), false);
     let st = conn.prepare("VACUUM").unwrap();
     assert!(!st.readonly());
     assert!(sb.report().writes.is_empty());
@@ -166,10 +173,56 @@ fn authorizer_refuses_dangerous_statements() {
 }
 
 #[test]
+fn authorizer_makes_extracts_read_only() {
+    let (dir, conn) = setup();
+    for (alias, table) in [("__arm_ext_2", "orders"), ("__arm_ext_3", "other")] {
+        let p = dir.path().join(format!("{alias}.db"));
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch(&format!(
+            "CREATE TABLE {table} (a); CREATE TABLE __arm_extract (p)"
+        ))
+        .unwrap();
+        // The attach is writable here, so that only the authorizer can refuse a write.
+        conn.execute(&format!("ATTACH ?1 AS {alias}"), [p.to_str().unwrap()])
+            .unwrap();
+    }
+    let sb = Sandbox::install(&conn).unwrap();
+    assert!(check(&conn, &sb, "SELECT a FROM orders JOIN sales ON id = a").is_ok());
+    assert_eq!(sb.report().extract_reads, ["__arm_ext_2"]);
+    assert!(check(&conn, &sb, "SELECT count(*) FROM ORDERS").is_ok());
+    assert_eq!(sb.report().extract_reads, ["__arm_ext_2"]);
+    assert!(check(&conn, &sb, "SELECT 1 FROM sales").is_ok());
+    assert!(sb.report().extract_reads.is_empty());
+    assert_eq!(
+        check(&conn, &sb, "INSERT INTO sales(id) SELECT a FROM orders"),
+        Ok(vec!["sales".to_string()])
+    );
+    for sql in [
+        "DELETE FROM orders",
+        "UPDATE orders SET a = 1",
+        "INSERT INTO orders VALUES (1)",
+        "INSERT INTO __arm_ext_2.orders VALUES (1)",
+    ] {
+        let e = check(&conn, &sb, sql).unwrap_err();
+        assert!(e.contains("Duplicate as scratch"), "{sql}: {e}");
+    }
+    for sql in [
+        "SELECT * FROM other",
+        "SELECT * FROM __arm_extract",
+        "SELECT * FROM __arm_ext_2.__arm_extract",
+        "SELECT * FROM __arm_ext_2.sqlite_schema",
+        "DROP TABLE orders",
+        "DETACH __arm_ext_2",
+    ] {
+        assert!(check(&conn, &sb, sql).is_err(), "must refuse: {sql}");
+    }
+}
+
+#[test]
 fn authorizer_read_only_mode_refuses_dml() {
     let (_d, conn) = setup();
     let sb = Sandbox::install(&conn).unwrap();
-    sb.begin(["sales".to_string()], true);
+    sb.begin(tables(), true);
     assert!(conn.prepare("DELETE FROM sales").is_err());
     assert!(conn.prepare("SELECT * FROM sales").is_ok());
     sb.end();

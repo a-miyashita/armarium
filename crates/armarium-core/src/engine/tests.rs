@@ -1018,3 +1018,50 @@ fn wide_tables_page_without_real_display() {
     assert_eq!(page.data[999][0].as_deref(), Some("0.5"));
     assert!(page.display.is_empty());
 }
+
+#[test]
+fn local_results_stop_at_the_row_limit() {
+    let e = env();
+    let rows = |sql: &str| {
+        let opts = SqlOptions {
+            row_limit: Some(10),
+            ..Default::default()
+        };
+        let run = e.engine.run_sql(sql, &opts);
+        assert!(run.error.is_none(), "{sql}: {:?}", run.error);
+        let Some(StatementResult::Rows {
+            result_id,
+            row_count,
+            truncated,
+            ..
+        }) = run.results.first()
+        else {
+            panic!("{run:?}");
+        };
+        let (_, data, total) = e.engine.result_values(*result_id, 0, 100).unwrap();
+        assert_eq!((data.len() as u64, total), (*row_count, *row_count));
+        (*row_count, *truncated, data[0][0].clone())
+    };
+    let n = |n: i64| {
+        format!("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < {n})")
+    };
+    let first = CellValue::Integer;
+    let all = |k| format!("{} SELECT n FROM r", n(k));
+    assert_eq!(rows(&all(10)), (10, false, first(1)));
+    assert_eq!(rows(&all(11)), (10, true, first(1)));
+    // The order stays.
+    assert_eq!(
+        rows(&format!("{} ORDER BY n DESC", all(50))),
+        (10, true, first(50))
+    );
+    // A LIMIT of the query wins. A LIMIT in a subquery, a string, or a name does not count.
+    assert_eq!(
+        rows(&format!("{} LIMIT 20", all(50))),
+        (20, false, first(1))
+    );
+    let inner = format!(
+        "SELECT n AS \"limit\", 'limit' FROM ({} LIMIT 20) -- limit",
+        all(50)
+    );
+    assert_eq!(rows(&inner), (10, true, first(1)));
+}

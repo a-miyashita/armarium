@@ -7,7 +7,20 @@ import type { ExportFormat } from "./bindings/ExportFormat";
 import type { LogicalType } from "./bindings/LogicalType";
 import type { ViewSpec } from "./bindings/ViewSpec";
 import i18n from "./i18n";
-import { ask, findTable, promptText, showError, showInfo, useStore } from "./store";
+import { keepExtract } from "./remote";
+import { forgetEditor } from "./lib/editors";
+import {
+  activeTableId,
+  ask,
+  findTable,
+  promptText,
+  showError,
+  showInfo,
+  tableKey,
+  tableLabel,
+  tableTab,
+  useStore,
+} from "./store";
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
@@ -23,7 +36,7 @@ export async function refreshSources() {
     // Close tabs of tables that do not exist any more.
     const ids = new Set(sources.flatMap((x) => x.tables.map((t) => t.id)));
     for (const tab of s.tabs) {
-      if (!ids.has(tab.tableId)) s.closeTab(tab.tableId);
+      if (tab.kind === "table" && !ids.has(tab.tableId)) s.closeTab(tableKey(tab.tableId));
     }
     useStore.setState({ sources });
   } catch (e) {
@@ -78,7 +91,14 @@ export async function refreshMeta(tableId: number) {
 }
 
 function activeTable(): number | null {
-  return useStore.getState().activeTable;
+  return activeTableId(useStore.getState());
+}
+
+/** An extract is read-only. Returns true and shows a message if the table is an extract. */
+function refuseExtract(tableId: number): boolean {
+  if (!useStore.getState().metas[tableId]?.extract) return false;
+  showInfo(t("extract.readOnly"));
+  return true;
 }
 
 /** Applies an edit. For a type mismatch in a cell, the user can change the column to Text. */
@@ -116,7 +136,7 @@ export async function applyEdit(tableId: number, op: EditOp): Promise<boolean> {
 
 /** Creates the sort or filter view of a tab again (after rows were added or deleted). */
 export async function refreshView(tableId: number) {
-  const tab = useStore.getState().tabs.find((x) => x.tableId === tableId);
+  const tab = tableTab(useStore.getState(), tableId);
   if (tab?.viewSpec) await setView(tableId, tab.viewSpec);
   else useStore.getState().bump(tableId);
 }
@@ -143,13 +163,12 @@ export async function redo(tableId = activeTable()) {
 
 function tableName(tableId: number): string {
   const found = findTable(useStore.getState().sources, tableId);
-  if (!found) return String(tableId);
-  return found.table.sheet ? `${found.source.fileName} / ${found.table.sheet}` : found.source.fileName;
+  return found ? tableLabel(found) : String(tableId);
 }
 
 /** Saves a table, with the dialogs of 03. UI, section 5. Returns true if saved. */
 export async function saveTable(tableId = activeTable(), force = false): Promise<boolean> {
-  if (tableId == null) return false;
+  if (tableId == null || refuseExtract(tableId)) return false;
   const meta = useStore.getState().metas[tableId];
   if (meta?.saveAsOnly) {
     showInfo(t("dialog.saveAsOnlyBody"));
@@ -235,7 +254,7 @@ export async function saveTable(tableId = activeTable(), force = false): Promise
 }
 
 export async function saveTableAs(tableId = activeTable()): Promise<boolean> {
-  if (tableId == null) return false;
+  if (tableId == null || refuseExtract(tableId)) return false;
   const found = findTable(useStore.getState().sources, tableId);
   const isExcel = found?.source.kind === "excel";
   const isScratch = !!found?.source.scratch;
@@ -305,11 +324,11 @@ export async function reloadTable(tableId: number, confirm = true) {
 export async function unregisterSource(sourceId: string) {
   const src = useStore.getState().sources.find((s) => s.id === sourceId);
   if (!src) return;
-  if (src.scratch) {
-    // Armarium deletes the file of a scratch source (04. Workspace, section 6.6).
+  if (src.scratch || src.extract) {
+    // Armarium owns the file of a scratch source and of an extract, and deletes it.
     const r = await ask({
-      title: t("tree.deleteScratch"),
-      body: t("dialog.confirmDeleteScratch", { name: src.tables[0]?.sqlName ?? src.fileName }),
+      title: t(src.extract ? "extract.delete" : "tree.deleteScratch"),
+      body: t(src.extract ? "extract.confirmDelete" : "dialog.confirmDeleteScratch", { name: src.tables[0]?.sqlName ?? src.fileName }),
       buttons: [
         { id: "cancel", label: t("dialog.cancel") },
         { id: "ok", label: t("dialog.delete"), primary: true },
@@ -330,7 +349,7 @@ export async function unregisterSource(sourceId: string) {
     if (r.button !== "ok") return;
   }
   try {
-    for (const tb of src.tables) useStore.getState().closeTab(tb.id);
+    for (const tb of src.tables) useStore.getState().closeTab(tableKey(tb.id));
     await api.removeSource(sourceId);
   } catch (e) {
     showError(e);
@@ -341,10 +360,20 @@ export async function unregisterSource(sourceId: string) {
 export async function renameTable(tableId: number) {
   const found = findTable(useStore.getState().sources, tableId);
   if (!found) return;
+  const owner = found.source.extract?.owner;
+  // The next peek must not replace an extract that has a name from the user.
+  if (owner?.type === "peek") return keepExtract(found.source.id);
   const name = await promptText(t("dialog.renameTitle"), "SQL", found.table.sqlName, t("dialog.ok"), t("dialog.cancel"));
   if (name == null || name === found.table.sqlName) return;
   try {
-    await api.renameTable(tableId, name);
+    const info = await api.renameTable(tableId, name);
+    if (owner?.type === "console") {
+      // The console replaces the same extract at its next run.
+      const c = useStore.getState().consoles.find((x) => x.id === owner.id);
+      if (c?.extractName.toLowerCase() === found.table.sqlName.toLowerCase()) {
+        useStore.getState().updateConsole(c.id, { extractName: info.sqlName });
+      }
+    }
     await refreshSources();
     await refreshMeta(tableId);
   } catch (e) {
@@ -365,7 +394,7 @@ export async function relocateSource(sourceId: string) {
 
 export async function setView(tableId: number, spec: ViewSpec | null) {
   const s = useStore.getState();
-  const tab = s.tabs.find((x) => x.tableId === tableId);
+  const tab = tableTab(s, tableId);
   if (!tab) return;
   const old = tab.viewId;
   try {
@@ -398,58 +427,6 @@ export async function renameColumn(tableId: number, column: string, current: str
   await changeColumn(tableId, { op: "renameColumn", column, to: name });
 }
 
-/** Runs SQL. If a statement is too large to undo, asks the user and runs the rest again. */
-export async function runSql(text: string) {
-  const s = useStore.getState();
-  if (!text.trim() || s.running) return;
-  s.addHistory(text.trim());
-  // Close the old results.
-  for (const r of s.results) {
-    if (r.resultId != null) void api.closeView(r.resultId).catch(() => {});
-  }
-  useStore.setState({ running: true, sqlError: null, results: [], activeResult: null });
-  let pending = text;
-  let allow = false;
-  const all = [];
-  try {
-    for (;;) {
-      const run = await api.runSql(pending, allow);
-      all.push(...run.results);
-      if (run.error?.code === "UNDO_LIMIT_EXCEEDED") {
-        const r = await ask({
-          title: t("sql.run"),
-          body: t("sql.undoLimit"),
-          buttons: [
-            { id: "no", label: t("dialog.no") },
-            { id: "yes", label: t("dialog.yes"), primary: true },
-          ],
-        });
-        if (r.button === "yes") {
-          // Continue from the statement that failed.
-          const bytes = new TextEncoder().encode(pending);
-          pending = new TextDecoder().decode(bytes.slice(run.error.byteOffset));
-          allow = true;
-          continue;
-        }
-      }
-      useStore.setState({ sqlError: run.error });
-      break;
-    }
-  } catch (e) {
-    showError(e);
-  } finally {
-    const lastRows = [...all].reverse().find((r) => r.resultId != null);
-    useStore.setState({ running: false, results: all, activeResult: lastRows?.resultId ?? null });
-    // Tables that DML changed.
-    const changed = new Set(all.filter((r) => r.kind === "changed").map((r) => (r as { tableId: number }).tableId));
-    for (const id of changed) {
-      await refreshMeta(id);
-      await refreshView(id);
-    }
-    if (changed.size) await refreshSources();
-  }
-}
-
 /** Saves the whole result as a new scratch source with one click (03. UI, section 4). */
 export async function saveResultAsScratch(resultId: number) {
   try {
@@ -471,7 +448,29 @@ export async function closeTableTab(tableId: number) {
     await api.flushScratch().catch(() => []);
     await refreshSources();
   }
-  useStore.getState().closeTab(tableId);
+  useStore.getState().closeTab(tableKey(tableId));
+}
+
+/** Closes a console. Text that was not run stays in the history. */
+export function closeConsole(id: string) {
+  const s = useStore.getState();
+  const c = s.consoles.find((x) => x.id === id);
+  const run = s.runs[id];
+  if (run?.running) {
+    showInfo(t("console.stillRunning"));
+    return;
+  }
+  if (c && !c.peek && c.text.trim()) s.addHistory(c.connectionId, c.text.trim());
+  for (const r of run?.results ?? []) {
+    if (r.resultId != null) void api.closeView(r.resultId).catch(() => {});
+  }
+  s.closeTab(`c${id}`);
+  useStore.setState((x) => {
+    const { [id]: _closed, ...runs } = x.runs;
+    return { runs };
+  });
+  // The editor leaves the page after this event, and then keeps its state. Remove the state after that.
+  setTimeout(() => forgetEditor(id), 0);
 }
 
 /** Saves all dirty tables. Returns false if one of them was not saved. */
@@ -482,10 +481,6 @@ export async function saveAll(): Promise<boolean> {
     if (!(await saveTable(tb.id))) ok = false;
   }
   return ok;
-}
-
-export function insertIntoSql(text: string) {
-  window.dispatchEvent(new CustomEvent("armarium:insert-sql", { detail: text }));
 }
 
 export function quoteName(name: string): string {

@@ -1,7 +1,7 @@
 # 07. SQL
 
 - Status: Draft
-- Last updated: 2026-11-02
+- Last updated: 2026-12-07
 
 ## 1. Overview
 
@@ -58,8 +58,11 @@ For details, see [ADR-0010](../adrs/0010-sql-naming.md).
 
 - Armarium keeps the result in an internal table, `__arm_res_{n}`. First, Armarium prepares the SELECT statement alone with the authorizer enabled, to check it. Then Armarium runs `INSERT INTO __arm_res_{n} SELECT * FROM (<statement>)`; the authorizer allows only this insert. The grid fetches the result in pages.
   - Armarium knows the total number of rows immediately, and does not run the query again when the user scrolls.
+- In the GUI, a result has at most 1,000,000 rows, if the query has no `LIMIT` of its own outside of parentheses. Armarium reads one more row to know whether the result is complete, and then removes that row. A result that stopped at the limit shows the warning "The result stopped at 1,000,000 rows". An export or "Save as scratch" of this result has only these rows. To get more rows, the user writes a larger `LIMIT` (or `LIMIT -1` for all rows).
+  - The MCP server has no such limit, because `export_result` writes all rows. Its timeout stops large queries.
+- If the query reads a truncated extract, the result shows a warning with the name of the extract ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.5).
 - Armarium sets the logical type of each result column from the value types (`typeof`). If the result contains an original column as it is, the result column gets the logical type of the original column.
-- When the user closes the query tab, Armarium drops the result table.
+- When the user runs the console again or closes it, Armarium drops the result table.
 - Operations on a result: export to CSV or XLSX, save as scratch, copy to the clipboard.
   - Export writes a file that the user names. Nothing is registered.
   - "Save as scratch" writes the whole result to a CSV file in the scratch directory of the workspace, with an automatic name (`scratch_01`, `scratch_02`, …), and registers it as a source in the "Scratch" group. The user does not choose a file name. The SQL name is the file name, so the next query can use `SELECT … FROM scratch_01`. For details, see [04. Workspace](04-workspace.md), section 6.

@@ -1,7 +1,7 @@
 # 09. Roadmap and implementation plan
 
 - Status: Draft
-- Last updated: 2026-12-06
+- Last updated: 2026-12-07
 
 ## 1. Milestones
 
@@ -123,15 +123,15 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 
 ### M8 Remote sources and extracts
 
-For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md).
+For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md). M8 is implemented (2026-12-07). The WORKBOOKS group of the tree comes with M9.
 
 | ID | Task | Depends on |
 |---|---|---|
 | M8-0 | **Spike** (done 2026-12-06, [results](../../spikes/m8-0-postgres/README.md)): PostgreSQL client crate and TLS. Read 10 million rows with a cursor into an SQLite file in batches. Measure time and memory. Cancel a running query. Type mapping, `LIMIT` detection, `:name` → `$n`, workbook results under the authorizer. | - |
-| M8-1 | `workspace`: `connections` list and `kind: "extract"` sources (optional fields, version stays 1). Passwords in the Windows Credential Manager (`keyring`). Update [04. Workspace](04-workspace.md), section 5.1. | M1-2 |
+| M8-1 | `workspace`: `connections` list and `kind: "extract"` sources (schema version 2). Passwords in the Windows Credential Manager (`keyring`). Update [04. Workspace](04-workspace.md), section 5.1. | M1-2 |
 | M8-2 | `remote`: A trait for a remote type (connect, list schemas and tables, query with a cursor, cancel, type mapping). PostgreSQL implementation (`postgres` + rustls) with read-only sessions: startup options, `BEGIN READ ONLY` + `DECLARE CURSOR` + `FETCH` in text format. Windows time zone ID → IANA name. Check the rustls crypto provider on the Windows CI. | M8-0 |
 | M8-3 | `remote`: Find a top-level `LIMIT` / `FETCH FIRST`. Apply the row limits and detect truncation. | M8-2 |
-| M8-4 | `engine`: Extract files (data and metadata), writer thread with a bounded channel, atomic replacement, read-only `ATTACH` of extract files on demand (at most 10 for one statement), detach before replacement on Windows, read-only enforcement for grid edits and DML. `Sandbox`: the read-only set and reads in attached extracts (ADR-0009, amendment of 2026-12-06). Local result limit of 1,000,000 rows: update [07. SQL](07-sql.md), section 4.1. | M8-2, M1-6 |
+| M8-4 | `engine`: Extract files (data and metadata), writer thread with a bounded channel, a new file for each fetch (generations) and cleanup of old files, read-only `ATTACH` of extract files on demand (at most 10 for one statement), read-only enforcement for grid edits and DML. `Sandbox`: the read-only set and reads in attached extracts (ADR-0009, amendment of 2026-12-06). Local result limit of 1,000,000 rows: update [07. SQL](07-sql.md), section 4.1. | M8-2, M1-6 |
 | M8-5 | `engine`: Refresh, Duplicate as scratch, delete, rename. Names in the shared namespace. | M8-4, M7-2 |
 | M8-6 | Tauri commands and `ui/src/api.ts` for connections, remote schema, remote run, and extracts. | M8-4 |
 | M8-7 | UI: tree groups (LOCAL, WORKBOOKS, REMOTE), connection dialog, console tabs bound to a data source, remote console (Extract to, Row limit, preview), extract table tab with provenance, truncated marks, peek on double-click. Texts in English and Japanese. Update [03. UI](03-ui.md). | M8-6 |

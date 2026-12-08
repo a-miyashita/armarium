@@ -2,6 +2,8 @@
 
 Your cabinet of tables — view, edit, and query CSV, TSV, and Excel files with SQL.
 
+It can also keep the results of PostgreSQL queries as local tables (extracts), to combine them with your files.
+
 Armarium is a Windows desktop application. You register tabular files in a workspace. Then you can
 show them, edit cells, save them in their original format, and aggregate them with SQL (SQLite).
 AI agents can use the same functions through an MCP server (`armarium-mcp`).
@@ -89,12 +91,20 @@ Performance check (spike M0-8). The example makes a CSV file with 1 million rows
 cargo run --release -p armarium-core --example load_bench -- 1000000
 ```
 
+The tests for PostgreSQL need Docker. They use PostgreSQL 17 on `127.0.0.1:55433`:
+
+```sh
+scripts/test-postgres.sh start
+scripts/test-postgres.sh test
+scripts/test-postgres.sh stop
+```
+
 ### Environment variables
 
 | Variable | Meaning |
 |---|---|
 | `ARMARIUM_CONFIG_DIR` | Directory of `workspace.json` and `ui-state.json` (default: `%APPDATA%\Armarium`) |
-| `ARMARIUM_DATA_DIR` | Directory of the session database and the logs (default: `%LOCALAPPDATA%\Armarium`) |
+| `ARMARIUM_DATA_DIR` | Directory of the session database, the scratch files, the extracts, and the logs (default: `%LOCALAPPDATA%\Armarium`) |
 | `ARMARIUM_LOG` | Log filter, for example `debug` |
 | `ARMARIUM_PROFILE` | If set, the core prints the time of each phase of a file read to stderr |
 
@@ -109,6 +119,22 @@ cargo run --release -p armarium-core --example load_bench -- 1000000
   `release` environment ([ADR-0015](docs/adrs/0015-cargo-install-distribution.md)).
   Before a release, set the same version in `Cargo.toml` (`[workspace.package]` and the `armarium-core`
   dependency) and in `src-tauri/tauri.conf.json`. The workflow checks that the tag matches them.
+
+## PostgreSQL
+
+"+ Connection" registers a database. Armarium only reads: it opens read-only sessions and runs your SQL in a
+cursor. A read-only session does not stop every side effect of functions, so use a database role that has only
+`SELECT` privileges:
+
+```sql
+CREATE ROLE armarium_reader LOGIN PASSWORD '…';
+GRANT USAGE ON SCHEMA public TO armarium_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO armarium_reader;
+```
+
+Armarium stores the password in the Windows Credential Manager. The official builds support this only on Windows.
+On other systems, Armarium forgets the password when it exits. An extract is a file on your PC that is not
+encrypted, so it can contain confidential data. "Delete extract" deletes the file.
 
 ## MCP server
 

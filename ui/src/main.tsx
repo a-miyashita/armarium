@@ -6,17 +6,21 @@ import { App } from "./App";
 import { api } from "./api";
 import { openTable, refreshSources } from "./actions";
 import { defaultLanguage, initI18n } from "./i18n";
-import { useStore, type Layout, type Settings } from "./store";
+import { parseConsoles, type Console } from "./lib/consoles";
+import { newConsole, refreshConnections } from "./remote";
+import { consoleKey, tabKey, useStore, type HistoryEntry, type Layout, type Settings, type Tab } from "./store";
+
+/** An open tab: a table (by source ID and sheet name, because table IDs change at each start) or a console. */
+type TabRef = { sourceId: string; sheet: string | null } | { consoleId: string };
 
 /** The content of ui-state.json (04. Workspace, section 5.2). */
 interface UiState {
   settings?: Partial<Settings>;
   layout?: Partial<Layout>;
-  sqlText?: string;
-  history?: string[];
-  /** Open tabs, by source ID and sheet name (table IDs change at each start). */
-  tabs?: { sourceId: string; sheet: string | null }[];
-  active?: { sourceId: string; sheet: string | null } | null;
+  history?: HistoryEntry[];
+  consoles?: Console[];
+  tabs?: TabRef[];
+  active?: TabRef | null;
 }
 
 async function restore() {
@@ -26,21 +30,27 @@ async function restore() {
   useStore.setState({
     settings,
     layout: { ...s.layout, ...saved.layout },
-    sqlText: saved.sqlText ?? "",
-    history: saved.history ?? [],
+    history: (saved.history ?? []).filter((h) => typeof h?.sql === "string"),
+    consoles: parseConsoles(saved.consoles),
   });
   initI18n(settings.language);
-  await refreshSources();
-  const sources = useStore.getState().sources;
-  const find = (ref: { sourceId: string; sheet: string | null }) =>
-    sources.find((x) => x.id === ref.sourceId)?.tables.find((tb) => (tb.sheet ?? null) === (ref.sheet ?? null))?.id;
-  for (const tab of saved.tabs ?? []) {
-    const id = find(tab);
-    if (id != null) useStore.getState().openTab(id);
+  await Promise.all([refreshSources(), refreshConnections()]);
+  const { sources, consoles } = useStore.getState();
+  const find = (ref: TabRef): Tab | undefined => {
+    if ("consoleId" in ref) return consoles.some((c) => c.id === ref.consoleId) ? { kind: "console", consoleId: ref.consoleId } : undefined;
+    const tb = sources.find((x) => x.id === ref.sourceId)?.tables.find((x) => (x.sheet ?? null) === (ref.sheet ?? null));
+    return tb && { kind: "table", tableId: tb.id, viewId: null, viewSpec: null, viewTotal: null };
+  };
+  const tabs = (saved.tabs ?? []).map(find).filter((x): x is Tab => !!x);
+  // Every console has a tab, so that its text is never out of reach.
+  for (const c of consoles) {
+    if (!tabs.some((x) => tabKey(x) === consoleKey(c.id))) tabs.push({ kind: "console", consoleId: c.id });
   }
-  const activeId = saved.active ? find(saved.active) : undefined;
-  const target = activeId ?? useStore.getState().tabs[0]?.tableId;
-  if (target != null) void openTable(target);
+  useStore.setState({ tabs });
+  if (!saved.consoles) newConsole(null);
+  const active = (saved.active && find(saved.active)) ?? useStore.getState().tabs[0];
+  if (active?.kind === "table") void openTable(active.tableId);
+  else if (active) useStore.getState().activate(tabKey(active));
 }
 
 function persist() {
@@ -49,30 +59,32 @@ function persist() {
     if (
       s.settings === prev.settings &&
       s.layout === prev.layout &&
-      s.sqlText === prev.sqlText &&
+      s.consoles === prev.consoles &&
       s.history === prev.history &&
       s.tabs === prev.tabs &&
-      s.activeTable === prev.activeTable
+      s.active === prev.active
     ) {
       return;
     }
     clearTimeout(timer);
     timer = setTimeout(() => {
       const st = useStore.getState();
-      const ref = (id: number) => {
+      const ref = (tab: Tab): TabRef | null => {
+        if (tab.kind === "console") return { consoleId: tab.consoleId };
         for (const src of st.sources) {
-          const tb = src.tables.find((x) => x.id === id);
+          const tb = src.tables.find((x) => x.id === tab.tableId);
           if (tb) return { sourceId: src.id, sheet: tb.sheet };
         }
         return null;
       };
+      const active = st.tabs.find((x) => tabKey(x) === st.active);
       const state: UiState = {
         settings: st.settings,
         layout: st.layout,
-        sqlText: st.sqlText,
+        consoles: st.consoles,
         history: st.history,
-        tabs: st.tabs.map((t) => ref(t.tableId)).filter((x): x is { sourceId: string; sheet: string | null } => !!x),
-        active: st.activeTable != null ? ref(st.activeTable) : null,
+        tabs: st.tabs.map(ref).filter((x) => x != null),
+        active: active ? ref(active) : null,
       };
       void api.saveUiState(state).catch(() => {});
     }, 800);

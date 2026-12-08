@@ -5,8 +5,9 @@ import { applyEdit, changeColumn, insertColumn, refreshView, renameColumn, setVi
 import { api } from "../api";
 import type { LogicalType } from "../bindings/LogicalType";
 import type { ViewSpec } from "../bindings/ViewSpec";
-import { useStore } from "../store";
+import { findTable, tableTab, useStore } from "../store";
 import { showMenu, type MenuItem } from "./ContextMenu";
+import { ExtractHeader } from "./ExtractHeader";
 import { FilterDialog } from "./FilterDialog";
 import { PagedGrid, toPage, type GridColumnDef } from "./PagedGrid";
 
@@ -15,14 +16,21 @@ const TYPES: LogicalType[] = ["text", "integer", "real", "date", "datetime", "bo
 export function TableGrid({ tableId }: { tableId: number }) {
   const { t } = useTranslation();
   const meta = useStore((s) => s.metas[tableId]);
-  const tab = useStore((s) => s.tabs.find((x) => x.tableId === tableId));
+  const tab = useStore((s) => tableTab(s, tableId));
+  const source = useStore((s) => findTable(s.sources, tableId)?.source);
   const version = useStore((s) => s.versions[tableId] ?? 0);
   const [filterFor, setFilterFor] = useState<string | null | undefined>(undefined);
   const selectedRows = useRef<() => Promise<number[]>>(async () => []);
 
   const columns = useMemo<GridColumnDef[]>(
-    () => (meta?.columns ?? []).map((c) => ({ id: c.sqlName, title: c.displayName || c.sqlName, type: c.logicalType })),
-    [meta?.columns],
+    () =>
+      (meta?.columns ?? []).map((c, i) => {
+        const name = c.displayName || c.sqlName;
+        // The header of an extract shows the type name of the remote server too.
+        const remoteType = meta?.extract?.remoteTypes[i];
+        return { id: c.sqlName, title: remoteType ? `${name} (${remoteType})` : name, type: c.logicalType };
+      }),
+    [meta?.columns, meta?.extract?.remoteTypes],
   );
   const viewId = tab?.viewId ?? null;
   const total = viewId != null ? (tab?.viewTotal ?? 0) : (meta?.rowCount ?? 0);
@@ -40,6 +48,8 @@ export function TableGrid({ tableId }: { tableId: number }) {
 
   if (!meta) return <div className="placeholder">{t("grid.loading")}</div>;
 
+  // An extract is read-only: the menus have no edit operations.
+  const editable = !meta.extract;
   const spec: ViewSpec = tab?.viewSpec ?? { sort: [], filters: [] };
 
   const headerMenu = (col: number, x: number, y: number) => {
@@ -50,6 +60,8 @@ export function TableGrid({ tableId }: { tableId: number }) {
       { label: t("grid.sortDesc"), action: () => void setView(tableId, { ...spec, sort: [{ column: c.sqlName, direction: "desc" }] }) },
       { label: t("grid.filter"), action: () => setFilterFor(c.sqlName) },
       { label: t("grid.clearSort"), action: () => void setView(tableId, null), disabled: viewId == null },
+    ];
+    const edits: MenuItem[] = [
       { separator: true },
       ...TYPES.filter((ty) => ty !== c.logicalType).map((ty) => ({
         label: `${t("grid.changeType")}: ${t(`types.${ty}`)}`,
@@ -65,7 +77,7 @@ export function TableGrid({ tableId }: { tableId: number }) {
         disabled: meta.columns.length <= 1,
       },
     ];
-    showMenu(x, y, items);
+    showMenu(x, y, editable ? [...items, ...edits] : items);
   };
 
   const insertRows = async (rids: number[], above: boolean) => {
@@ -77,7 +89,7 @@ export function TableGrid({ tableId }: { tableId: number }) {
   };
 
   const cellMenu = (rids: number[], x: number, y: number) => {
-    showMenu(x, y, [
+    const edits: MenuItem[] = [
       { label: t("grid.insertAbove"), action: () => void insertRows(rids, true) },
       { label: t("grid.insertBelow"), action: () => void insertRows(rids, false) },
       {
@@ -87,6 +99,9 @@ export function TableGrid({ tableId }: { tableId: number }) {
         },
       },
       { separator: true },
+    ];
+    showMenu(x, y, [
+      ...(editable ? edits : []),
       { label: t("grid.filter"), action: () => setFilterFor(null) },
       { label: t("grid.clearSort"), action: () => void setView(tableId, null), disabled: viewId == null },
     ]);
@@ -96,7 +111,7 @@ export function TableGrid({ tableId }: { tableId: number }) {
     <div
       className="table-grid"
       onKeyDown={async (e) => {
-        if (!e.ctrlKey) return;
+        if (!e.ctrlKey || !editable) return;
         if (e.key === "-") {
           e.preventDefault();
           const rids = await selectedRows.current();
@@ -108,6 +123,7 @@ export function TableGrid({ tableId }: { tableId: number }) {
         }
       }}
     >
+      {meta.extract && source && <ExtractHeader source={source} meta={meta} />}
       {viewId != null && (
         <div className="view-bar">
           <span>{t("grid.filtered", { count: total })}</span>
@@ -126,7 +142,7 @@ export function TableGrid({ tableId }: { tableId: number }) {
         total={total}
         columns={columns}
         fetch={fetch}
-        editable
+        editable={editable}
         bindSelection={bindSelection}
         onSelectionCount={(n) => useStore.setState({ selectionCount: n })}
         onEdit={async (cell, rid, value) => {

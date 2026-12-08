@@ -3,11 +3,15 @@
 pub mod db;
 pub mod engine;
 pub mod error;
+pub mod extract;
 pub mod format;
 pub mod fsutil;
 pub mod ingest;
 pub mod model;
 pub mod naming;
+#[cfg(feature = "remote")]
+pub mod remote;
+pub mod secrets;
 pub mod sql;
 pub mod workspace;
 

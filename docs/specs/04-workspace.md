@@ -71,11 +71,11 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 - Location: `%APPDATA%\Armarium\workspace.json`
 - Armarium writes the file with atomic replacement. Both the GUI and the MCP server read and write the file. Thus, before each write, Armarium reads the file again and merges the changes.
 
-### 5.1 Schema (version 1)
+### 5.1 Schema (version 2)
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "workspaceId": "0192f1c3-...",
   "nextScratchNumber": 3,
   "sources": [
@@ -103,6 +103,28 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
       "sheets": [
         { "name": "2026", "sqlName": "budget_2026", "options": { "headerRow": 1 } }
       ]
+    },
+    {
+      "id": "0193a2c0-...",
+      "path": "C:\\Users\\me\\AppData\\Local\\Armarium\\extracts\\0192f1c3-...\\0193a2c0-...-2.db",
+      "kind": "extract",
+      "sqlName": "orders_2026",
+      "owner": { "type": "console", "id": "0f8e..." }
+    }
+  ],
+  "connections": [
+    {
+      "id": "0193a2b1-...",
+      "name": "pg-prod",
+      "kind": "postgres",
+      "host": "db.example.internal",
+      "port": 5432,
+      "database": "shop",
+      "user": "readonly",
+      "tlsMode": "require",
+      "caFile": null,
+      "timeZone": null,
+      "rowLimit": 1000
     }
   ]
 }
@@ -111,12 +133,14 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 - `null` means "detect automatically".
 - `workspaceId` and `nextScratchNumber` are for scratch sources (section 6). Both are optional. Armarium adds `workspaceId` (a random UUID) when the user saves the first scratch source. A missing `nextScratchNumber` means 1.
 - A source can have `"scratch": true`. The default is `false`. The path of a scratch source is in the scratch directory.
-- These are new optional fields, so the schema version stays 1. An older Armarium ignores them and keeps them ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-11-02).
+- A source with `"kind": "extract"` is the result of a remote query ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.2). `owner` is the console that made it (`{ "type": "console", "id": … }`) or a peek (`{ "type": "peek", "connectionId": … }`). Only the same owner replaces it.
+- `connections` is the list of remote databases ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 3). It is optional. It never contains a password.
+- Version 2 added `connections` and extracts. Armarium reads a version 1 file without a migration, and writes version 2 at the next save. Armarium 0.2.1 and earlier refuse a version 2 file ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-12-07).
 - Armarium ignores unknown fields when it reads the file, and keeps them when it writes the file (forward compatibility).
 
 ### 5.2 Window state
 
-- Armarium saves the pane widths, the open tabs, the text in the SQL editor, and the query history in a separate file, `%APPDATA%\Armarium\ui-state.json`. (The MCP server does not use this data, so it is in a separate file.)
+- Armarium saves the pane widths, the open tabs, the consoles (data source, text, extract name, row limit), and the query history in a separate file, `%APPDATA%\Armarium\ui-state.json`. (The MCP server does not use this data, so it is in a separate file.)
 
 ## 6. Scratch sources
 
@@ -151,7 +175,7 @@ A scratch source is a normal source in most ways. It has a table, an SQL name, u
 Rules:
 
 - The scratch source is a snapshot. Armarium does not keep the query. It does not run the query again.
-- After the save, the scratch source and the result are not connected. Closing the query tab does not change the scratch source.
+- After the save, the scratch source and the result are not connected. Closing the console does not change the scratch source.
 - If the user cancels or the write fails, Armarium deletes the temporary file and registers nothing. The number stays used, so there can be a gap in the numbers.
 - There is no limit on the number or the size of scratch sources in the first release.
 
@@ -170,7 +194,7 @@ Known limit: a scratch file is a CSV file. It cannot keep the difference between
 
 1. The dialog starts in the user's Documents folder. The default file name is the SQL name plus `.csv`. The user can choose CSV or TSV. (For XLSX, the user uses "Export…", as for other CSV sources.) Armarium writes the file with the export defaults for the extension (UTF-8 with BOM, CRLF; a tab as the delimiter for `.tsv`). The scratch file itself has no BOM and uses LF.
 2. Armarium writes the file and connects the source to the new path. This is the same operation as "Save as" for a CSV source ([06. Editing](06-editing.md), section 5.1). It refuses a path that is registered as another source.
-3. Armarium sets `scratch` to `false`. The source moves to the "CSV / TSV" group.
+3. Armarium sets `scratch` to `false`. The source moves to the "Files" group.
 4. Armarium deletes the old file in the scratch directory.
 5. The SQL name does not change ([ADR-0010](../adrs/0010-sql-naming.md)). SQL that uses `scratch_01` still works. The user can rename the SQL name.
 

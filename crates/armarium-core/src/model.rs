@@ -9,6 +9,9 @@ use ts_rs::TS;
 /// The ID of a source. A UUID v7 in text form. It is stored in `workspace.json`.
 pub type SourceId = String;
 
+/// The ID of a connection. A UUID v7 in text form. It is stored in `workspace.json`.
+pub type ConnectionId = String;
+
 /// The ID of a table. It is valid only in one process (one session database).
 pub type TableId = u32;
 
@@ -21,6 +24,184 @@ pub type ViewId = u32;
 pub enum SourceKind {
     Csv,
     Excel,
+    /// The result of a remote query in an SQLite file. Read-only.
+    Extract,
+}
+
+/// The type of a remote database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ConnectionKind {
+    Postgres,
+}
+
+/// How a connection uses TLS (the same meaning as in libpq).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum TlsMode {
+    Disable,
+    /// TLS if the server has it. Armarium does not check the certificate.
+    #[default]
+    Prefer,
+    /// Always TLS. Armarium does not check the certificate.
+    Require,
+    /// Always TLS. The certificate must have a trusted CA and the name of the host.
+    VerifyFull,
+}
+
+/// The settings of a connection, without the password (10. Remote sources and extracts, section 3.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectionSettings {
+    pub name: String,
+    pub kind: ConnectionKind,
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub tls_mode: TlsMode,
+    /// A PEM file with more trusted CA certificates, for `verify-full`.
+    #[serde(default)]
+    pub ca_file: Option<String>,
+    /// The time zone of the session (an IANA name). `null` is the time zone of the PC.
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    /// The default row limit of the consoles of this connection.
+    #[serde(default = "default_row_limit")]
+    #[ts(type = "number")]
+    pub row_limit: u64,
+}
+
+fn default_port() -> u16 {
+    5432
+}
+
+fn default_row_limit() -> u64 {
+    1000
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum RemoteTableKind {
+    Table,
+    View,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteTable {
+    pub name: String,
+    pub kind: RemoteTableKind,
+}
+
+/// A schema of a remote database with its tables and views.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteSchema {
+    pub name: String,
+    pub tables: Vec<RemoteTable>,
+}
+
+/// Where an extract came from (10. Remote sources and extracts, section 2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Provenance {
+    pub connection_id: ConnectionId,
+    /// The name of the connection at the time of the fetch.
+    pub connection_name: String,
+    pub sql: String,
+    /// The row limit for SQL without its own limit. `null` is "All rows". Refresh uses it again.
+    #[ts(type = "number | null")]
+    pub row_limit: Option<u64>,
+    /// The time of the fetch (RFC 3339, UTC).
+    pub fetched_at: String,
+    #[ts(type = "number")]
+    pub rows: u64,
+    /// The fetch stopped at a row limit. More rows can exist on the remote side.
+    pub truncated: bool,
+}
+
+/// What made an extract. Only the same owner can replace it (10. Remote sources and extracts, section 5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "type")]
+#[ts(export)]
+pub enum ExtractOwner {
+    /// A remote console. The UI makes the ID.
+    Console { id: String },
+    /// A double-click on a remote table. Each peek of the same table replaces the extract.
+    #[serde(rename_all = "camelCase")]
+    Peek { connection_id: ConnectionId },
+}
+
+/// A query on a remote database. Its result becomes an extract.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RemoteRun {
+    /// The UI makes the ID. Progress events (`remote:<runId>`) and the cancel use it.
+    pub run_id: String,
+    pub connection_id: ConnectionId,
+    pub sql: String,
+    /// The SQL name of the extract. The same owner replaces its extract with this name.
+    pub extract_name: String,
+    /// The row limit for SQL without its own limit. `null` is "All rows".
+    #[ts(type = "number | null")]
+    pub row_limit: Option<u64>,
+    pub owner: ExtractOwner,
+}
+
+/// The result of a remote run.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractResult {
+    pub source_id: SourceId,
+    pub table_id: TableId,
+    pub sql_name: String,
+    #[ts(type = "number")]
+    pub rows: u64,
+    pub truncated: bool,
+    pub elapsed_ms: u32,
+    /// The result is truncated, and the SQL has `ORDER BY` without `LIMIT`: the server sorts all rows.
+    pub limit_hint: bool,
+}
+
+/// The extract part of a source, for the tree and for `list_sources`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractInfo {
+    pub owner: Option<ExtractOwner>,
+    /// `null` if Armarium cannot read the file.
+    pub provenance: Option<Provenance>,
+}
+
+/// The extract part of an open table.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExtractMeta {
+    pub provenance: Provenance,
+    /// The type names of the remote server, in the order of the columns.
+    pub remote_types: Vec<String>,
+}
+
+/// A connection for the tree and the connection dialog.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectionInfo {
+    pub id: ConnectionId,
+    pub settings: ConnectionSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -253,6 +434,8 @@ pub struct SourceInfo {
     pub size: Option<u64>,
     #[ts(type = "number | null")]
     pub modified_ms: Option<i64>,
+    /// Only for an extract.
+    pub extract: Option<ExtractInfo>,
     pub tables: Vec<TableInfo>,
 }
 
@@ -280,6 +463,8 @@ pub struct TableMeta {
     pub read_only: bool,
     /// The table belongs to a scratch source (Armarium saves it by itself).
     pub scratch: bool,
+    /// Only for an extract.
+    pub extract: Option<ExtractMeta>,
     /// Why the original file cannot be overwritten (for example, an Excel workbook in M4).
     pub save_as_only: bool,
     pub dialect: Option<Dialect>,
@@ -479,6 +664,10 @@ pub enum StatementResult {
         #[ts(type = "number")]
         row_count: u64,
         elapsed_ms: u32,
+        /// The result stopped at the row limit for local SQL. More rows exist.
+        truncated: bool,
+        /// The truncated extracts that the statement reads (SQL names). The result can be wrong.
+        truncated_extracts: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     Changed {

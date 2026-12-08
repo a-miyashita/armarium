@@ -1,26 +1,31 @@
-// The main window: toolbar, source tree, tabs, grid, SQL panel, and status bar (03. UI).
+// The main window: toolbar, source tree, tabs (tables and consoles), and status bar (03. UI).
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { addFiles, closeTableTab, redo, refreshMeta, refreshSources, saveAll, saveTable, saveTableAs, setView, undo } from "./actions";
+import { addFiles, closeConsole, closeTableTab, redo, refreshMeta, refreshSources, saveAll, saveTable, saveTableAs, setView, undo } from "./actions";
 import { api } from "./api";
 import type { CoreEvent } from "./bindings/CoreEvent";
-import { ContextMenu } from "./components/ContextMenu";
+import { ConnectionDialog } from "./components/ConnectionDialog";
+import { ConsolePane } from "./components/ConsolePane";
+import { ContextMenu, showMenu } from "./components/ContextMenu";
 import { DialogHost } from "./components/DialogHost";
 import { ExportDialog } from "./components/ExportDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourceTree } from "./components/SourceTree";
-import { SqlPanel } from "./components/SqlPanel";
+import { Splitter } from "./components/Splitter";
 import { TableGrid } from "./components/TableGrid";
-import { ask, findTable, needsSave, useStore } from "./store";
+import { newConsole, refreshConnections } from "./remote";
+import { activeTableId, ask, connectionName, findTable, needsSave, tabKey, tableLabel, useStore, type Tab } from "./store";
 
 function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: () => void }) {
   const { t } = useTranslation();
-  const active = useStore((s) => s.activeTable);
-  const meta = useStore((s) => (s.activeTable != null ? s.metas[s.activeTable] : undefined));
-  const layout = useStore((s) => s.layout);
+  const active = useStore(activeTableId);
+  const meta = useStore((s) => s.metas[activeTableId(s) ?? -1]);
+  const connections = useStore((s) => s.connections);
+  // An extract is read-only.
+  const canSave = active != null && !meta?.extract;
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -35,10 +40,24 @@ function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: (
       <button onClick={() => void addFiles()} title="Ctrl+O">
         {t("toolbar.add")}
       </button>
-      <button onClick={() => void saveTable()} disabled={active == null} title="Ctrl+S">
+      <button onClick={() => useStore.setState({ connectionDialog: { id: null } })}>{t("toolbar.connection")}</button>
+      <button
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          showMenu(r.left, r.bottom + 2, [
+            { label: t("tree.localName"), action: () => void newConsole(null) },
+            ...connections.map((c) => ({ label: c.settings.name, action: () => void newConsole(c.id) })),
+          ]);
+        }}
+      >
+        {t("console.new")} ▾
+      </button>
+      <span className="sep" />
+      <button onClick={() => void saveTable()} disabled={!canSave} title="Ctrl+S">
         {t("toolbar.save")}
       </button>
-      <button onClick={() => void saveTableAs()} disabled={active == null} title="Ctrl+Shift+S">
+      <button onClick={() => void saveTableAs()} disabled={!canSave} title="Ctrl+Shift+S">
         {t("toolbar.saveAs")}
       </button>
       <button onClick={onExport} disabled={active == null}>
@@ -50,13 +69,6 @@ function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: (
       </button>
       <button onClick={() => void redo()} disabled={!meta?.canRedo} title="Ctrl+Y">
         ↷ {t("toolbar.redo")}
-      </button>
-      <span className="sep" />
-      <button
-        aria-pressed={layout.sqlVisible}
-        onClick={() => useStore.getState().setLayout({ sqlVisible: !layout.sqlVisible })}
-      >
-        {t("toolbar.sql")} ▶
       </button>
       <span className="grow" />
       <input
@@ -87,33 +99,62 @@ function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: (
 
 function TabBar() {
   const tabs = useStore((s) => s.tabs);
-  const active = useStore((s) => s.activeTable);
+  const active = useStore((s) => s.active);
   const sources = useStore((s) => s.sources);
   const metas = useStore((s) => s.metas);
+  const consoles = useStore((s) => s.consoles);
+  const connections = useStore((s) => s.connections);
+  const runs = useStore((s) => s.runs);
+  const { t } = useTranslation();
+
+  const describe = (tab: Tab) => {
+    if (tab.kind === "table") {
+      const found = findTable(sources, tab.tableId);
+      return {
+        label: found ? tableLabel(found) : "?",
+        title: found?.source.extract ? undefined : found?.source.path,
+        mark: found?.source.extract ? "▦" : null,
+        dirty: needsSave(sources, metas[tab.tableId]),
+        data: "",
+        close: () => void closeTableTab(tab.tableId),
+      };
+    }
+    const c = consoles.find((x) => x.id === tab.consoleId);
+    const name = c?.connectionId ? connectionName(connections, c.connectionId) : t("tree.localName");
+    return {
+      label: `${name} · ${c?.peek ? t("console.peekTitle", { table: c.peek.table }) : t("console.title", { number: c?.number })}`,
+      title: undefined,
+      mark: runs[tab.consoleId]?.running ? "◌" : "●",
+      dirty: false,
+      data: c?.connectionId ? "remote" : "local",
+      close: () => closeConsole(tab.consoleId),
+    };
+  };
+
   return (
     <div className="tabbar" role="tablist">
       {tabs.map((tab) => {
-        const found = findTable(sources, tab.tableId);
-        const label = found ? (found.table.sheet ? `${found.source.fileName} / ${found.table.sheet}` : found.source.fileName) : "?";
-        const dirty = needsSave(sources, metas[tab.tableId]);
+        const key = tabKey(tab);
+        const d = describe(tab);
         return (
           <div
-            key={tab.tableId}
+            key={key}
             role="tab"
-            aria-selected={tab.tableId === active}
-            className={`tab ${tab.tableId === active ? "active" : ""}`}
-            onClick={() => useStore.setState({ activeTable: tab.tableId })}
-            onAuxClick={(e) => e.button === 1 && void closeTableTab(tab.tableId)}
-            title={found?.source.path}
+            aria-selected={key === active}
+            className={`tab ${d.data} ${key === active ? "active" : ""}`}
+            onClick={() => useStore.getState().activate(key)}
+            onAuxClick={(e) => e.button === 1 && d.close()}
+            title={d.title}
           >
-            <span>{label}</span>
-            {dirty && <span className="dirty">●</span>}
+            {d.mark && <span className="tab-mark">{d.mark}</span>}
+            <span>{d.label}</span>
+            {d.dirty && <span className="dirty">●</span>}
             <button
               className="tab-close"
-              aria-label="close"
+              aria-label={t("dialog.close")}
               onClick={(e) => {
                 e.stopPropagation();
-                void closeTableTab(tab.tableId);
+                d.close();
               }}
             >
               ×
@@ -127,7 +168,7 @@ function TabBar() {
 
 function StatusBar() {
   const { t } = useTranslation();
-  const meta = useStore((s) => (s.activeTable != null ? s.metas[s.activeTable] : undefined));
+  const meta = useStore((s) => s.metas[activeTableId(s) ?? -1]);
   const selected = useStore((s) => s.selectionCount);
   const progress = useStore((s) => s.progress);
   const d = meta?.dialect;
@@ -145,38 +186,17 @@ function StatusBar() {
           ⚠ {t("status.warnings", { count: meta.warnings.length })}
         </span>
       )}
-      {progress && (
-        <span className="progress">
-          {progress.total ? `${Math.round((progress.done / progress.total) * 100)}%` : progress.done.toLocaleString()}
-          <button onClick={() => void api.interrupt()}>{t("dialog.cancel")}</button>
-        </span>
-      )}
+      {meta?.extract && <span>{t("extract.status")}</span>}
+      {Object.entries(progress).map(([task, p]) => {
+        const runId = task.startsWith("remote:") ? task.slice("remote:".length) : null;
+        return (
+          <span key={task} className="progress">
+            {runId ? t("status.fetching", { rows: p.done.toLocaleString() }) : p.total ? `${Math.round((p.done / p.total) * 100)}%` : p.done.toLocaleString()}
+            <button onClick={() => void (runId ? api.cancelRemote(runId) : api.interrupt())}>{t("dialog.cancel")}</button>
+          </span>
+        );
+      })}
     </div>
-  );
-}
-
-function Splitter({ onDrag, vertical }: { onDrag: (delta: number) => void; vertical: boolean }) {
-  return (
-    <div
-      className={vertical ? "splitter-v" : "splitter-h"}
-      role="separator"
-      aria-orientation={vertical ? "vertical" : "horizontal"}
-      onMouseDown={(e) => {
-        e.preventDefault();
-        let last = vertical ? e.clientX : e.clientY;
-        const move = (ev: MouseEvent) => {
-          const now = vertical ? ev.clientX : ev.clientY;
-          onDrag(now - last);
-          last = now;
-        };
-        const up = () => {
-          window.removeEventListener("mousemove", move);
-          window.removeEventListener("mouseup", up);
-        };
-        window.addEventListener("mousemove", move);
-        window.addEventListener("mouseup", up);
-      }}
-    />
   );
 }
 
@@ -213,7 +233,9 @@ function Message() {
 export function App() {
   const { t } = useTranslation();
   const layout = useStore((s) => s.layout);
-  const active = useStore((s) => s.activeTable);
+  const active = useStore(activeTableId);
+  const tab = useStore((s) => s.tabs.find((x) => tabKey(x) === s.active));
+  const connectionDialog = useStore((s) => s.connectionDialog);
   const theme = useStore((s) => s.settings.theme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -232,8 +254,13 @@ export function App() {
         void refreshSources();
       } else if (ev.type === "workspaceChanged") {
         void refreshSources();
+        void refreshConnections();
       } else if (ev.type === "progress") {
-        useStore.setState({ progress: ev.done >= (ev.total ?? Infinity) ? null : { task: ev.task, done: ev.done, total: ev.total } });
+        useStore.setState((s) => {
+          const { [ev.task]: _old, ...progress } = s.progress;
+          if (ev.done < (ev.total ?? Infinity)) progress[ev.task] = { done: ev.done, total: ev.total };
+          return { progress };
+        });
       }
     });
     return () => {
@@ -268,7 +295,7 @@ export function App() {
       const sources = useStore.getState().sources;
       const list = dirty.map((d) => {
         const f = findTable(sources, d.id);
-        return f ? (f.table.sheet ? `${f.source.fileName} / ${f.table.sheet}` : f.source.fileName) : d.sqlName;
+        return f ? tableLabel(f) : d.sqlName;
       });
       const r = await ask({
         title: t("dialog.exitTitle"),
@@ -345,6 +372,7 @@ export function App() {
 
   const activeName = (() => {
     const f = active != null ? findTable(useStore.getState().sources, active) : undefined;
+    if (f?.source.extract) return f.table.sqlName;
     return f ? (f.table.sheet ? `${f.source.fileName.replace(/\.[^.]+$/, "")}_${f.table.sheet}` : f.source.fileName.replace(/\.[^.]+$/, "")) : "table";
   })();
 
@@ -374,26 +402,18 @@ export function App() {
             </button>
             <TabBar />
           </div>
-          <div className="grid-area">{active != null ? <TableGrid key={active} tableId={active} /> : <div className="placeholder">{t("grid.noTable")}</div>}</div>
-          {layout.sqlVisible && (
-            <>
-              <Splitter
-                vertical={false}
-                onDrag={(d) =>
-                  useStore.getState().setLayout({ sqlHeight: Math.min(window.innerHeight - 160, Math.max(120, useStore.getState().layout.sqlHeight - d)) })
-                }
-              />
-              <div className="bottom" style={{ height: layout.sqlHeight }}>
-                <SqlPanel />
-              </div>
-            </>
-          )}
+          <div className="grid-area">
+            {tab?.kind === "table" && <TableGrid key={tab.tableId} tableId={tab.tableId} />}
+            {tab?.kind === "console" && <ConsolePane key={tab.consoleId} consoleId={tab.consoleId} />}
+            {!tab && <div className="placeholder">{t("grid.noTable")}</div>}
+          </div>
         </section>
       </div>
       <StatusBar />
       <Message />
       <ContextMenu />
       <DialogHost />
+      {connectionDialog && <ConnectionDialog key={connectionDialog.id} id={connectionDialog.id} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {exportOpen && active != null && <ExportDialog target={{ table: active }} defaultName={activeName} onClose={() => setExportOpen(false)} />}
     </div>

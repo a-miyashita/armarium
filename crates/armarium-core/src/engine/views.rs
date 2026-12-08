@@ -60,6 +60,46 @@ fn push_display(
     Ok(())
 }
 
+/// The name of the attached database of an extract.
+pub fn extract_alias(id: TableId) -> String {
+    format!("__arm_ext_{id}")
+}
+
+/// The table name for internal SQL. The table of an extract is in its attached database.
+pub fn table_ref(id: TableId, sql_name: &str, extract: bool) -> String {
+    let t = quote_ident(sql_name);
+    if extract {
+        format!("\"{}\".{t}", extract_alias(id))
+    } else {
+        t
+    }
+}
+
+/// The end of a SELECT statement on all rows (`t`) in file order.
+///
+/// The rows of an extract never change, so their `rowid` values are 1, 2, 3, … in the fetch order. Thus
+/// an extract needs no order table.
+pub fn ordered_rows(id: TableId, sql_name: &str, extract: bool) -> String {
+    let t = table_ref(id, sql_name, extract);
+    if extract {
+        format!("FROM {t} t ORDER BY t.rowid")
+    } else {
+        let ord = ord_table(id);
+        format!("FROM \"{ord}\" o JOIN {t} t ON t.rowid = o.rid ORDER BY o.ord")
+    }
+}
+
+/// `ordered_rows` for one page: `?1` is the limit, `?2` is the offset.
+fn ordered_page(meta: &FetchMeta) -> String {
+    if meta.extract.is_some() {
+        let t = table_ref(meta.id, &meta.sql_name, true);
+        format!("FROM {t} t WHERE t.rowid > ?2 AND t.rowid <= ?2 + ?1 ORDER BY t.rowid")
+    } else {
+        let rows = ordered_rows(meta.id, &meta.sql_name, false);
+        format!("{rows} LIMIT ?1 OFFSET ?2")
+    }
+}
+
 pub fn fetch_table_page(
     conn: &Connection,
     meta: &FetchMeta,
@@ -67,7 +107,7 @@ pub fn fetch_table_page(
     offset: u64,
     limit: u32,
 ) -> Result<RowPage> {
-    let t = quote_ident(&meta.sql_name);
+    let t = table_ref(meta.id, &meta.sql_name, meta.extract.is_some());
     let mut cols: Vec<String> = meta
         .columns
         .iter()
@@ -85,10 +125,7 @@ pub fn fetch_table_page(
     };
     let (sql, total, numbered) = match &view {
         None => (
-            format!(
-                "SELECT o.rid, 0, {select_cols} FROM \"{}\" o JOIN {t} t ON t.rowid = o.rid ORDER BY o.ord LIMIT ?1 OFFSET ?2",
-                ord_table(meta.id)
-            ),
+            format!("SELECT t.rowid, 0, {select_cols} {}", ordered_page(meta)),
             meta.row_count,
             false,
         ),
@@ -101,7 +138,9 @@ pub fn fetch_table_page(
             *total,
             true,
         ),
-        Some((_, ViewMeta::Result { .. })) => return Err(CoreError::InvalidArgument("not a table view".into())),
+        Some((_, ViewMeta::Result { .. })) => {
+            return Err(CoreError::InvalidArgument("not a table view".into()))
+        }
     };
     let mut st = conn.prepare_cached(&sql)?;
     let mut rows = st.query(rusqlite::params![limit as i64, offset as i64])?;
@@ -252,12 +291,7 @@ pub fn table_values(
         .iter()
         .map(|c| format!("t.{}", quote_ident(&c.sql_name)))
         .collect();
-    let sql = format!(
-        "SELECT {} FROM \"{}\" o JOIN {} t ON t.rowid = o.rid ORDER BY o.ord LIMIT ?1 OFFSET ?2",
-        cols.join(", "),
-        ord_table(meta.id),
-        quote_ident(&meta.sql_name)
-    );
+    let sql = format!("SELECT {} {}", cols.join(", "), ordered_page(meta));
     let mut st = conn.prepare(&sql)?;
     let mut rows = st.query(rusqlite::params![limit as i64, offset as i64])?;
     let mut out = Vec::new();
@@ -297,9 +331,11 @@ impl Inner {
         let Some(ViewMeta::Grid { table, spec, .. }) = lock(&self.views).get(&id).cloned() else {
             return Err(CoreError::NotFound(format!("view {id}")));
         };
+        self.attach_table(table)?;
         let t = self.table(table)?;
         let d = self.data(table)?;
-        let tname = quote_ident(&t.sql_name);
+        let extract = d.extract.is_some();
+        let tname = table_ref(table, &t.sql_name, extract);
         let find = |name: &str| {
             d.columns
                 .iter()
@@ -356,7 +392,17 @@ impl Inner {
                 order.push(format!("t.{} {dir}", quote_ident(&col.sql_name)));
             }
         }
-        order.push("r.rn".into());
+        // The original row number of each row.
+        let (rn, join) = if extract {
+            ("t.rowid", String::new())
+        } else {
+            let join = format!(
+                "JOIN (SELECT rid, row_number() OVER (ORDER BY ord) AS rn FROM \"{}\") r ON r.rid = t.rowid",
+                ord_table(table)
+            );
+            ("r.rn", join)
+        };
+        order.push(rn.into());
         let where_clause = if conds.is_empty() {
             String::new()
         } else {
@@ -364,10 +410,8 @@ impl Inner {
         };
         let v = view_table(id);
         let sql = format!(
-            "INSERT INTO \"{v}\"(rid, rn) SELECT t.rowid, r.rn FROM {tname} t \
-             JOIN (SELECT rid, row_number() OVER (ORDER BY ord) AS rn FROM \"{}\") r ON r.rid = t.rowid \
+            "INSERT INTO \"{v}\"(rid, rn) SELECT t.rowid, {rn} FROM {tname} t {join} \
              {where_clause} ORDER BY {}",
-            ord_table(table),
             order.join(", ")
         );
         crate::db::in_transaction(&self.conn, || {

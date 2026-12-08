@@ -1,7 +1,7 @@
 # 10. Remote sources and extracts
 
-- Status: Draft (not implemented; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
-- Last updated: 2026-12-06
+- Status: Draft (implemented in M8, without the parts for workbooks; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
+- Last updated: 2026-12-07
 
 ## 1. Overview
 
@@ -10,14 +10,6 @@ the user runs a SELECT on a remote database, keeps the result as an **extract**,
 local files in local SQL. Editing remote data is not in the first version.
 
 Repeated jobs (for example, a monthly report) go into workbooks. See [11. Workbooks](11-workbooks.md).
-
-ADR-0017 was accepted on 2026-12-06. At that time, [01. Overview](01-overview.md) (section 3.2) and
-[ADR-0009](../adrs/0009-sql-sandbox.md) (an amendment) changed. These documents change with the M8 tasks
-([09. Roadmap](09-roadmap.md)), when the behavior is implemented:
-
-- [03. UI](03-ui.md): the tree, the tabs, and the SQL editor change as in section 7 of this document.
-- [07. SQL](07-sql.md), section 4.1: a local SELECT keeps at most 1,000,000 rows in its result (section 6).
-- [04. Workspace](04-workspace.md), section 5.1: the new fields of section 3.2 and 5.2.
 
 The spike M8-0 checked the open points of this document. See
 [`spikes/m8-0-postgres`](../../spikes/m8-0-postgres/README.md) for the code and the measurements.
@@ -55,7 +47,8 @@ The spike M8-0 checked the open points of this document. See
 
 ### 3.2 Persistence
 
-`workspace.json` gets a new optional list. The schema version stays 1 ([ADR-0012](../adrs/0012-workspace-persistence.md)).
+`workspace.json` gets a new list, `connections`. The schema version becomes 2, because an older Armarium cannot
+read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment of 2026-12-07).
 
 ```json
 {
@@ -101,7 +94,7 @@ The spike M8-0 checked the open points of this document. See
   the cursor refuses it (a statement that is not a query, a data-modifying `WITH`). Armarium shows the
   server error.
 - Armarium keeps one session for each connection while a console or a workbook uses it, and closes it after
-  some idle time.
+  5 minutes without use.
 - Cancel does two things: it sends a cancel request to the server (PostgreSQL: `CancelRequest`), and it
   stops the fetch loop before the next batch. The old extract stays (section 5.2).
 
@@ -128,11 +121,12 @@ The spike M8-0 checked the open points of this document. See
   statements are not available in the first version.
 - If the result is truncated and the SQL has `ORDER BY` but no `LIMIT`, the console shows a hint: "Add
   LIMIT to the SQL. The server sorts all rows before it sends the first row."
-- "Add to workbook…" moves the query into a workbook ([11. Workbooks](11-workbooks.md), section 6).
+- If the server reports the position of an error, the cursor of the editor moves there.
+- "Add to workbook…" moves the query into a workbook (M9, [11. Workbooks](11-workbooks.md), section 6).
 
 ### 4.2 Local console
 
-- Same as the SQL editor of today ([07. SQL](07-sql.md)). It sees files, scratch sources, and extracts.
+- For local SQL, see [07. SQL](07-sql.md). It sees files, scratch sources, and extracts.
 - It cannot reach a remote database. To use new remote data, the user makes an extract first.
 - If a result uses a truncated extract, the result shows the truncated warning (section 5.5).
 
@@ -147,17 +141,19 @@ The spike M8-0 checked the open points of this document. See
 
 ### 5.2 Storage
 
-- Each extract is one SQLite file: `%LOCALAPPDATA%\Armarium\extracts\<workspaceId>\<extractId>.db`.
+- Each extract is one SQLite file: `%LOCALAPPDATA%\Armarium\extracts\<workspaceId>\<extractId>-<generation>.db`.
+  The generation is a number that grows with each fetch.
 - The file has the data table and a metadata table (provenance and the original type of each column).
-- Armarium writes a new file and replaces the old file atomically. If the fetch fails or the user cancels it,
-  the old extract stays.
-- On Windows, a file that SQLite has open cannot be replaced or renamed. So before Armarium replaces the file
-  of an attached extract (Refresh), or writes to it (Rename), it does these steps:
-  1. It waits until no running query reads the extract. The fetch into the new file does not wait; only the
-     replacement waits.
-  2. It detaches the file on each connection that has it attached.
-  3. It replaces the file or changes it.
-  4. It attaches the file again. Open grids of the extract then read the new data.
+- Armarium never overwrites the file of an extract. Each fetch writes a file with a new generation, and then
+  Armarium changes the path in `workspace.json`. This change is the atomic replacement. If the fetch fails or the
+  user cancels it, Armarium deletes the new file, and the old extract stays.
+- Reason: on Windows, a file that SQLite has open cannot be replaced or deleted. Armarium can detach a file on its
+  own connections, but not in another process. The MCP server can have the same extract attached.
+- After the path changes, each process attaches the new file before its next read of the extract, and detaches the
+  old file. A query that runs at that time finishes with the old file. Open grids then read the new data.
+- Armarium deletes the old file when no process uses it. If the delete fails, the cleanup at the next start of the
+  GUI deletes the files in the directory that no source uses. The cleanup does not touch a file that a running
+  fetch writes.
 - The fetch thread sends batches of 10,000 rows through a bounded channel to a writer thread. The writer
   inserts them into the new file in one transaction, with `journal_mode = OFF` (nobody reads the file before
   the rename). The memory does not grow with the number of rows (M8-0: 85 MiB peak for 10 million rows).
@@ -166,9 +162,10 @@ The spike M8-0 checked the open points of this document. See
   (a console, or a workbook path). The provenance is in the extract file.
 - Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
   file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
-  the file too.
-- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts whose SQL names occur
-  in the statement, and it detaches extracts that were not used recently when it needs a free slot. A
+  the file too. If the two names are different (for example, after a crash), Armarium renames the table in the file
+  when it reads the extract.
+- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts that the statement
+  reads, and it detaches extracts that were not used recently when it needs a free slot. A
   statement can read at most 10 extracts: the default `SQLITE_MAX_ATTACHED` of the bundled SQLite. A build
   flag cannot raise this limit, because `cargo install` ([ADR-0015](../adrs/0015-cargo-install-distribution.md)) does
   not apply the build settings of the repository. A statement that names more extracts fails with an error
@@ -217,7 +214,7 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 |---|---|
 | Open (click in the tree) | A table tab, read-only. The top of the tab shows the provenance. |
 | Refresh | Run the same SQL with the same parameter values again, and replace the extract. |
-| Open source console | Open the console (or the workbook) that owns the extract. |
+| Open source console | Open the console (or the workbook) that owns the extract. If the console is closed, Armarium opens it again with the SQL, the name, and the row limit of the extract. |
 | Duplicate as scratch | Make an editable scratch source with the same rows ([04. Workspace](04-workspace.md), section 6). |
 | Export… | As for other tables. |
 | Rename | Change the SQL name. For a workbook extract, the workbook file changes too. |
@@ -231,6 +228,12 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 - The tree shows "1,000+ truncated" next to the name. The table tab shows a warning: "Truncated: 1,000 of more
   rows. Totals and joins with this extract can be wrong." with "Extract all rows" and "Count rows on
   <connection>".
+- "Extract all rows" runs the SQL again without its top-level `LIMIT` and without a row limit, and replaces the
+  extract. An `OFFSET` stays. Armarium keeps the new SQL text in the provenance.
+- "Count rows on <connection>" runs `SELECT count(*)` over the SQL without its top-level `LIMIT`. It does not change
+  the extract.
+- If Armarium cannot parse the SQL, it does not guess: both operations fail, and the message points to the source
+  console.
 - A local result that reads a truncated extract shows the same warning above the result.
 
 ### 5.6 Peek extracts

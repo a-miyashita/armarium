@@ -45,6 +45,16 @@ pub enum CoreError {
     UnsupportedFormat(String),
     #[error("cannot read the file: {0}")]
     Parse(String),
+    #[error("cannot use the credential store: {0}")]
+    CredentialStore(String),
+    #[error("cannot connect: {0}")]
+    RemoteConnect(String),
+    /// An error of the remote server. `position` is the character (from 1) in the SQL text.
+    #[error("{message}")]
+    Remote {
+        message: String,
+        position: Option<u32>,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("internal error: {0}")]
@@ -70,6 +80,9 @@ impl CoreError {
             CoreError::Cancelled => "CANCELLED",
             CoreError::UnsupportedFormat(_) => "UNSUPPORTED_FORMAT",
             CoreError::Parse(_) => "PARSE_ERROR",
+            CoreError::CredentialStore(_) => "CREDENTIAL_STORE",
+            CoreError::RemoteConnect(_) => "REMOTE_CONNECT",
+            CoreError::Remote { .. } => "REMOTE_ERROR",
             CoreError::Io(_) => "IO_ERROR",
             CoreError::Internal(_) => "INTERNAL",
         }
@@ -79,6 +92,10 @@ impl CoreError {
         ErrorPayload {
             code: self.code().to_string(),
             message: self.to_string(),
+            position: match self {
+                CoreError::Remote { position, .. } => *position,
+                _ => None,
+            },
         }
     }
 
@@ -126,4 +143,6 @@ impl From<rusqlite::Error> for CoreError {
 pub struct ErrorPayload {
     pub code: String,
     pub message: String,
+    /// Only for an error of a remote server: the character (from 1) in the SQL text.
+    pub position: Option<u32>,
 }

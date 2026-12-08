@@ -1,5 +1,6 @@
 //! The session database: connections, settings, and functions ([ADR-0003]).
 
+pub mod attach;
 pub mod auth;
 pub mod changeset;
 
@@ -103,6 +104,7 @@ pub fn open_write(path: &Path, settings: &DbSettings) -> Result<Connection> {
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -120,7 +122,9 @@ pub fn open_write(path: &Path, settings: &DbSettings) -> Result<Connection> {
 pub fn open_read(path: &Path, settings: &DbSettings) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_URI,
     )?;
     conn.pragma_update(None, "cache_size", -(settings.cache_kib / 4).max(2048))?;
     harden(&conn)?;
@@ -135,7 +139,8 @@ fn harden(conn: &Connection) -> Result<()> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)?;
-    conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    // Only the internal SQL of Armarium attaches files. The authorizer refuses ATTACH in user SQL.
+    conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, attach::MAX_ATTACHED as i32)?;
     Ok(())
 }
 

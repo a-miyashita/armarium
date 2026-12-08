@@ -1,6 +1,7 @@
 //! User SQL: sandbox, statement splitting, lazy loading, and results (07. SQL).
 
-use crate::engine::Inner;
+use crate::db::auth::Readable;
+use crate::engine::{extract_alias, Inner};
 use crate::error::{CoreError, Result};
 use crate::model::*;
 use rusqlite::ffi;
@@ -14,7 +15,12 @@ pub struct SqlOptions {
     pub read_only: bool,
     /// Commit a DML statement although its change is larger than the undo limit.
     pub allow_no_undo: bool,
+    /// The largest number of rows in a result of a query without a top-level `LIMIT`. `None`: no limit.
+    pub row_limit: Option<u64>,
 }
+
+/// The row limit of the GUI for local SQL (07. SQL, section 4.1).
+pub const LOCAL_ROW_LIMIT: u64 = 1_000_000;
 
 /// The results of a run. Armarium stops at the first error.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -138,9 +144,30 @@ fn preload(inner: &mut Inner, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// An identifier or a keyword in SQL text.
+struct Word {
+    text: String,
+    quoted: bool,
+    /// The number of open parentheses before the word.
+    depth: u32,
+}
+
 /// Identifiers in SQL text (plain and quoted), without strings and comments.
 pub fn identifiers(text: &str) -> Vec<String> {
+    words(text).into_iter().map(|w| w.text).collect()
+}
+
+/// True if the query has a `LIMIT` of its own. `LIMIT` is a reserved word in SQLite, and a `LIMIT`
+/// outside of parentheses always belongs to the whole query.
+fn has_top_level_limit(sql: &str) -> bool {
+    words(sql)
+        .iter()
+        .any(|w| w.depth == 0 && !w.quoted && w.text.eq_ignore_ascii_case("limit"))
+}
+
+fn words(text: &str) -> Vec<Word> {
     let mut out = Vec::new();
+    let mut depth = 0u32;
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -185,7 +212,11 @@ pub fn identifiers(text: &str) -> Vec<String> {
                 i += 1;
             }
             i += 1;
-            out.push(s);
+            out.push(Word {
+                text: s,
+                quoted: true,
+                depth,
+            });
         } else if c.is_alphabetic() || c == '_' {
             let mut s = String::new();
             while i < chars.len()
@@ -194,8 +225,17 @@ pub fn identifiers(text: &str) -> Vec<String> {
                 s.push(chars[i]);
                 i += 1;
             }
-            out.push(s);
+            out.push(Word {
+                text: s,
+                quoted: false,
+                depth,
+            });
         } else {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
             i += 1;
         }
     }
@@ -239,13 +279,42 @@ fn split_next(conn: &rusqlite::Connection, rest: &str) -> Result<Option<(usize, 
     Ok(Some((len, true)))
 }
 
-fn working_names(inner: &Inner) -> Vec<String> {
-    inner
-        .tables
-        .values()
-        .filter(|t| t.data.is_some())
-        .map(|t| t.sql_name.clone())
-        .collect()
+/// The tables that user SQL can use now: the loaded tables and the attached extracts.
+fn readable(inner: &Inner) -> Readable {
+    let mut out = Readable::default();
+    for t in inner.tables.values() {
+        let Some(d) = &t.data else { continue };
+        if d.extract.is_none() {
+            out.working.push(t.sql_name.clone());
+            continue;
+        }
+        let alias = extract_alias(t.id);
+        if inner.attached.is_attached(&alias) {
+            out.extracts.push((alias, t.sql_name.clone()));
+        }
+    }
+    out
+}
+
+/// Makes a table available that SQLite did not find: loads a file, or attaches an extract.
+/// `pinned` gets the extracts that the statement needs. Returns false if nothing can help.
+fn provide_table(inner: &mut Inner, name: &str, pinned: &mut Vec<String>) -> Result<bool> {
+    let Ok(id) = inner.find_table(name) else {
+        return Ok(false);
+    };
+    if inner.table(id)?.data.is_none() {
+        inner.ensure_loaded(id)?;
+        if inner.data(id)?.extract.is_none() {
+            return Ok(true);
+        }
+    }
+    let alias = extract_alias(id);
+    if inner.data(id)?.extract.is_none() || inner.attached.is_attached(&alias) {
+        return Ok(false);
+    }
+    inner.attach_pinned(id, pinned)?;
+    pinned.push(alias);
+    Ok(true)
 }
 
 fn missing_table(msg: &str) -> Option<String> {
@@ -264,30 +333,23 @@ fn run_next(
 ) -> Result<Option<(usize, Option<StatementResult>)>> {
     let rest = &text[pos..];
     // Prepare with the authorizer; load tables that are missing and try again.
-    let mut attempts = 0;
+    // Each attempt makes one more table available, so the loop ends.
+    let mut pinned = Vec::new();
     let len = loop {
-        inner.sandbox.begin(working_names(inner), opts.read_only);
+        inner.sandbox.begin(readable(inner), opts.read_only);
         let r = split_next(&inner.conn, rest);
         let report = inner.sandbox.report();
         inner.sandbox.end();
         match r {
             Ok(None) => return Ok(None),
             Ok(Some((len, _))) => break len,
-            Err(CoreError::Sql(msg)) if attempts < 16 => {
-                let Some(name) = missing_table(&msg) else {
-                    return Err(CoreError::Sql(msg));
+            Err(CoreError::Sql(msg)) => {
+                let found = match missing_table(&msg) {
+                    Some(name) => provide_table(inner, &name, &mut pinned)?,
+                    None => false,
                 };
-                match inner
-                    .tables
-                    .values()
-                    .find(|t| t.sql_name.eq_ignore_ascii_case(&name) && t.data.is_none())
-                {
-                    Some(t) => {
-                        let id = t.id;
-                        inner.ensure_loaded(id)?;
-                        attempts += 1;
-                    }
-                    None => return Err(CoreError::Sql(msg)),
+                if !found {
+                    return Err(CoreError::Sql(msg));
                 }
             }
             Err(CoreError::SqlForbidden(msg)) => {
@@ -319,10 +381,12 @@ struct Prepared {
     names: Vec<String>,
     origin_types: Vec<Option<LogicalType>>,
     writes: Vec<String>,
+    /// The truncated extracts that the statement reads (SQL names).
+    truncated_extracts: Vec<String>,
 }
 
 fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
-    inner.sandbox.begin(working_names(inner), read_only);
+    inner.sandbox.begin(readable(inner), read_only);
     let r = (|| -> Result<Prepared> {
         let st = inner.conn.prepare(sql)?;
         let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
@@ -353,6 +417,7 @@ fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
             names,
             origin_types,
             writes: Vec::new(),
+            truncated_extracts: Vec::new(),
         })
     })();
     let report = inner.sandbox.report();
@@ -364,6 +429,16 @@ fn inspect(inner: &Inner, sql: &str, read_only: bool) -> Result<Prepared> {
         (e, _) => e,
     })?;
     p.writes = report.writes;
+    p.truncated_extracts = inner
+        .tables
+        .values()
+        .filter(|t| report.extract_reads.contains(&extract_alias(t.id)))
+        .filter(|t| {
+            let x = t.data.as_ref().and_then(|d| d.extract.as_ref());
+            x.is_some_and(|x| x.meta.provenance.truncated)
+        })
+        .map(|t| t.sql_name.clone())
+        .collect();
     Ok(p)
 }
 
@@ -443,7 +518,7 @@ fn materialize(
     ncols: usize,
 ) -> Result<(u64, u64)> {
     let table = create_result_table(inner, id, ncols)?;
-    inner.sandbox.begin(working_names(inner), read_only);
+    inner.sandbox.begin(readable(inner), read_only);
     let r = (|| -> Result<(u64, u64)> {
         let mut st = inner.conn.prepare(sql)?;
         inner.sandbox.end();
@@ -491,19 +566,24 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             ));
         }
         let id = inner.alloc_view_id();
-        let total = if p.explain {
+        // One more row than the limit shows that the result is not complete.
+        let limit = opts
+            .row_limit
+            .filter(|_| !p.explain && !has_top_level_limit(sql));
+        let mut total = if p.explain {
             materialize(inner, sql, true, id, p.names.len())?.0
         } else {
             let table = create_result_table(inner, id, p.names.len())?;
             // The authorizer checks the statement when it is prepared. The session
             // extension runs its own SQL while statements run, so the authorizer is
             // disabled before the statement runs.
-            inner.sandbox.begin(working_names(inner), true);
+            inner.sandbox.begin(readable(inner), true);
             inner.sandbox.allow_result_target(Some(table.clone()));
             let st = inner
                 .conn
                 .prepare(&format!(
-                    "INSERT INTO \"{table}\" SELECT * FROM (\n{sql}\n)"
+                    "INSERT INTO \"{table}\" SELECT * FROM (\n{sql}\n){}",
+                    limit.map_or(String::new(), |n| format!(" LIMIT {}", n + 1))
                 ))
                 .map_err(CoreError::from);
             inner.sandbox.end();
@@ -519,6 +599,14 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             }
         };
         let table = crate::engine::result_table_name(id);
+        let truncated = limit.is_some_and(|n| total > n);
+        if truncated {
+            total -= 1;
+            inner.conn.execute(
+                &format!("DELETE FROM \"{table}\" WHERE rowid > ?1"),
+                [total as i64],
+            )?;
+        }
         let types = result_types(inner, &table, &p.origin_types)?;
         let columns = result_columns(&p.names, &types);
         inner.register_result(id, columns.clone(), total);
@@ -528,6 +616,8 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
             columns,
             row_count: total,
             elapsed_ms: 0,
+            truncated,
+            truncated_extracts: p.truncated_extracts,
         });
     }
 
@@ -544,7 +634,7 @@ fn execute(inner: &mut Inner, sql: &str, opts: &SqlOptions) -> Result<StatementR
     let ncols = names.len();
     let read_only = opts.read_only;
     let (changed, returning) = inner.record_rows(target, opts.allow_no_undo, |i| {
-        i.sandbox.begin(working_names(i), read_only);
+        i.sandbox.begin(readable(i), read_only);
         let r = (|| -> Result<(u64, Vec<Vec<rusqlite::types::Value>>)> {
             let st = i.conn.prepare(sql);
             i.sandbox.end();

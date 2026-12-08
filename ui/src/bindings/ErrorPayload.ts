@@ -3,4 +3,8 @@
 /**
  * The JSON form of an error at the IPC boundary.
  */
-export type ErrorPayload = { code: string, message: string, };
+export type ErrorPayload = { code: string, message: string, 
+/**
+ * Only for an error of a remote server: the character (from 1) in the SQL text.
+ */
+position: number | null, };

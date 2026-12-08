@@ -49,3 +49,16 @@ Both the GUI and the MCP server (a different process) read and write this inform
 - Armarium stores the scratch files in `%LOCALAPPDATA%\Armarium\scratch\<workspaceId>\`, not in
   `%APPDATA%`. The files are large and are not worth copying with a roaming profile. A consequence:
   after the profile roams to another PC, scratch sources show `⚠` there.
+
+### 2026-12-07: Schema version 2 for connections and extracts
+
+- Remote sources ([ADR-0017](0017-remote-sources-through-extracts.md)) add the list `connections`, and sources with
+  `"kind": "extract"`. The schema `version` becomes 2.
+- Reason: Armarium 0.2.1 and earlier cannot read an unknown `kind`. They fail with a parse error for the whole file.
+  With version 2, they fail with a clear message instead ("workspace version 2 is newer than this application
+  supports"). The major version of Armarium is 0, so we do not keep compatibility with older applications.
+- We considered a separate list `extracts`, which older versions would keep as an unknown field. We refused it:
+  an extract is a local source with an SQL name in the shared namespace, so it belongs in `sources`.
+- Armarium reads version 1 files without a migration step, because all new fields are optional. It writes version 2
+  at the next save.
+- Merge rule: `connections` merges for each connection (`id`), as `sources` does.

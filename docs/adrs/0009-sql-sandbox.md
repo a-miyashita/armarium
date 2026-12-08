@@ -123,3 +123,14 @@ The spike M8-0 checked these changes with the `Sandbox` of today. They are imple
   User SQL still cannot read `__arm_res_*` directly.
 - The regression tests of the sandbox (M3-8) get cases for these rules: DML on an extract, DML on a workbook
   result, a direct read of `__arm_res_N`, and a read of a workbook view from another tab.
+
+### 2026-12-07: Implementation notes for extracts
+
+- Armarium attaches an extract when SQLite reports `no such table` for its name, and then prepares the statement
+  again. This is the same method as for files that are not loaded. Thus the limit of 10 extracts counts only the
+  extracts that the statement really uses.
+- For a table with no used column (`SELECT count(*) FROM orders`), SQLite calls the authorizer with an empty column
+  name and without the name of the attached database. In this case only, the authorizer compares the table name with
+  the read-only set. This is safe, because SQL names are unique in the workspace.
+- The authorizer also records the extracts that a statement reads. Armarium uses this for the truncated warning of a
+  local result.

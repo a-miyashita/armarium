@@ -153,6 +153,79 @@ async fn tools_work_end_to_end() {
     assert!(path.exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn extracts_show_their_provenance() {
+    use armarium_core::extract::{ExtractWriter, RemoteColumn};
+    use armarium_core::model::{ExtractOwner, LogicalType, Provenance};
+    let (dir, s) = setup(false);
+    // Another process (the GUI) makes the extract.
+    let id = "0193a2b1-0000-7000-8000-000000000001";
+    let columns = [RemoteColumn {
+        name: "total".into(),
+        remote_type: "int4".into(),
+        logical_type: LogicalType::Integer,
+    }];
+    let mut w = ExtractWriter::create(dir.path(), id, 0, "orders", &columns).unwrap();
+    w.write(vec![
+        vec![CellValue::Integer(40)],
+        vec![CellValue::Integer(2)],
+    ])
+    .unwrap();
+    let f = w
+        .finish(&Provenance {
+            connection_id: "c".into(),
+            connection_name: "pg-prod".into(),
+            sql: "SELECT total FROM orders".into(),
+            row_limit: Some(2),
+            fetched_at: "2026-12-07T00:00:00Z".into(),
+            rows: 2,
+            truncated: true,
+        })
+        .unwrap();
+    let file = f.path().to_path_buf();
+    let mut ws =
+        armarium_core::workspace::Workspace::open(dir.path().join("workspace.json")).unwrap();
+    let owner = ExtractOwner::Console { id: "k".into() };
+    ws.put_extract(id, &file, "orders", owner).unwrap();
+    ws.save().unwrap();
+    f.keep();
+
+    let text = |r: &CallToolResult| serde_json::to_string(&r.content).unwrap();
+    let r = s.list_sources().await.unwrap();
+    let source = &structured(&r)["sources"][0];
+    assert_eq!(source["kind"], "extract");
+    let p = &source["extract"]["provenance"];
+    assert_eq!(
+        (&p["connectionName"], &p["truncated"]),
+        (&json!("pg-prod"), &json!(true))
+    );
+    assert!(text(&r).contains("extract from pg-prod"), "{}", text(&r));
+
+    let query = |sql: &str| {
+        s.query(Parameters(QueryArgs {
+            sql: sql.into(),
+            max_rows: None,
+        }))
+    };
+    let r = query("SELECT sum(total) FROM orders").await.unwrap();
+    assert_eq!(structured(&r)["rows"], json!([[42]]));
+    assert_eq!(structured(&r)["truncated_extracts"], json!(["orders"]));
+    assert!(text(&r).contains("is truncated"));
+    let r = query("SELECT 1").await.unwrap();
+    assert_eq!(structured(&r)["truncated_extracts"], json!([]));
+
+    let sql = "DELETE FROM orders".into();
+    let r = s.execute(Parameters(ExecuteArgs { sql })).await.unwrap();
+    assert_eq!(r.is_error, Some(true));
+    let source = "orders".into();
+    let r = s
+        .unregister_source(Parameters(UnregisterArgs { source }))
+        .await
+        .unwrap();
+    assert_eq!(structured(&r)["file_deleted"], true);
+    assert!(!file.exists());
+}
+
 #[test]
 fn read_only_mode_removes_write_tools() {
     let (_dir, s) = setup(true);

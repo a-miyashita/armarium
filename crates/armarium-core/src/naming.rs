@@ -86,6 +86,46 @@ pub fn validate_table_name(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
+/// Checks the name of a connection: ASCII letters, digits, `-`, and `_`. `local` is reserved.
+pub fn validate_connection_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CoreError::InvalidArgument(
+            "the connection name is empty".into(),
+        ));
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(CoreError::InvalidArgument(
+            "a connection name can have only letters, digits, '-', and '_'".into(),
+        ));
+    }
+    if fold(name) == "local" {
+        return Err(CoreError::InvalidArgument(
+            "the connection name 'local' is reserved".into(),
+        ));
+    }
+    Ok(name.to_string())
+}
+
+/// Checks the characters of a time zone name. The name goes into the startup options of the session,
+/// so a space or a backslash could add another option. The server checks that the zone exists.
+pub fn validate_time_zone(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+' | b':'));
+    if ok {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidArgument(format!(
+            "'{name}' is not a time zone name"
+        )))
+    }
+}
+
 /// Makes the SQL names of the columns from the header values.
 ///
 /// The header value is used as it is. An empty value becomes `column{n}`.

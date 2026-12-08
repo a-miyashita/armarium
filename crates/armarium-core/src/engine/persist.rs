@@ -284,10 +284,9 @@ impl Inner {
             })
             .collect();
         Ok(format!(
-            "SELECT {} FROM \"{}\" o JOIN {} t ON t.rowid = o.rid ORDER BY o.ord",
+            "SELECT {} {}",
             cols.join(", "),
-            ord_table(table),
-            quote_ident(&t.sql_name)
+            super::views::ordered_rows(table, &t.sql_name, d.extract.is_some())
         ))
     }
 
@@ -345,6 +344,7 @@ impl Inner {
 
     pub fn save_table(&mut self, table: TableId, force: bool) -> Result<TableMeta> {
         self.ensure_loaded(table)?;
+        self.refuse_extract(table)?;
         let src = self.ws.source(&self.table(table)?.source_id)?.clone();
         let d = self.data(table)?;
         if d.save_as_only {
@@ -378,6 +378,7 @@ impl Inner {
             let s = self.ws.source(&t.source_id)?;
             (s.id.clone(), s.kind)
         };
+        self.refuse_extract(table)?;
         let abs = crate::fsutil::absolute(path)?;
         if kind == SourceKind::Excel {
             let format = format.unwrap_or_else(|| ExportFormat::for_path(&abs));
@@ -437,6 +438,7 @@ impl Inner {
         format: &ExportFormat,
     ) -> Result<()> {
         self.ensure_loaded(table)?;
+        self.attach_table(table)?;
         let cols = self.table_out_columns(table)?;
         match format {
             ExportFormat::Xlsx { sheet_name } => {
@@ -512,6 +514,7 @@ impl Inner {
     /// Compares the working copy with the file (`diff_table`).
     pub fn diff_table(&mut self, table: TableId, sample: usize) -> Result<TableDiff> {
         self.ensure_loaded(table)?;
+        self.refuse_extract(table)?;
         let (sid, sheet, name) = {
             let t = self.table(table)?;
             (t.source_id.clone(), t.sheet.clone(), t.sql_name.clone())
