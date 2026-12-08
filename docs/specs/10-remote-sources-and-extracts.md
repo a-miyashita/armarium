@@ -1,6 +1,6 @@
 # 10. Remote sources and extracts
 
-- Status: Draft (implemented in M8, without the parts for workbooks; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
+- Status: Draft (implemented in M8 and M9; [ADR-0017](../adrs/0017-remote-sources-through-extracts.md) is Accepted)
 - Last updated: 2026-12-07
 
 ## 1. Overview
@@ -159,7 +159,7 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
   the rename). The memory does not grow with the number of rows (M8-0: 85 MiB peak for 10 million rows).
 - The status bar shows the progress: the number of rows so far.
 - The workspace lists an extract as a source with `"kind": "extract"`, its path, its SQL name, and its owner
-  (a console, or a workbook path). The provenance is in the extract file.
+  (a console, a peek, or a workbook ID). The provenance is in the extract file.
 - Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
   file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
   the file too. If the two names are different (for example, after a crash), Armarium renames the table in the file
@@ -217,7 +217,7 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 | Open source console | Open the console (or the workbook) that owns the extract. If the console is closed, Armarium opens it again with the SQL, the name, and the row limit of the extract. |
 | Duplicate as scratch | Make an editable scratch source with the same rows ([04. Workspace](04-workspace.md), section 6). |
 | Export… | As for other tables. |
-| Rename | Change the SQL name. For a workbook extract, the workbook file changes too. |
+| Rename | Change the SQL name. For a workbook extract, the directive of its cell changes too. The SQL of other cells does not change. |
 | Delete extract | Remove it from the workspace and delete its file. Armarium asks the user to confirm. |
 
 - Grid edits and DML on an extract are refused. The message points to "Duplicate as scratch".

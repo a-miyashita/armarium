@@ -126,6 +126,9 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
       "timeZone": null,
       "rowLimit": 1000
     }
+  ],
+  "workbooks": [
+    { "id": "0193b0d4-...", "path": "D:\\work\\reports\\monthly_report.armsql" }
   ]
 }
 ```
@@ -133,9 +136,10 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 - `null` means "detect automatically".
 - `workspaceId` and `nextScratchNumber` are for scratch sources (section 6). Both are optional. Armarium adds `workspaceId` (a random UUID) when the user saves the first scratch source. A missing `nextScratchNumber` means 1.
 - A source can have `"scratch": true`. The default is `false`. The path of a scratch source is in the scratch directory.
-- A source with `"kind": "extract"` is the result of a remote query ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.2). `owner` is the console that made it (`{ "type": "console", "id": … }`) or a peek (`{ "type": "peek", "connectionId": … }`). Only the same owner replaces it.
+- A source with `"kind": "extract"` is the result of a remote query ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 5.2). `owner` is the console that made it (`{ "type": "console", "id": … }`) a peek (`{ "type": "peek", "connectionId": … }`), or a workbook (`{ "type": "workbook", "id": … }`). Only the same owner replaces it.
 - `connections` is the list of remote databases ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 3). It is optional. It never contains a password.
-- Version 2 added `connections` and extracts. Armarium reads a version 1 file without a migration, and writes version 2 at the next save. Armarium 0.2.1 and earlier refuse a version 2 file ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-12-07).
+- `workbooks` is the list of registered workbooks ([11. Workbooks](11-workbooks.md), section 7). It is optional.
+- Version 2 added `connections`, extracts, and `workbooks`. Armarium reads a version 1 file without a migration, and writes version 2 at the next save. Armarium 0.2.1 and earlier refuse a version 2 file ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment 2026-12-07).
 - Armarium ignores unknown fields when it reads the file, and keeps them when it writes the file (forward compatibility).
 
 ### 5.2 Window state
