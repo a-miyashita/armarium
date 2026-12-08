@@ -81,6 +81,17 @@ fn start_scratch_tasks(engine: Arc<Engine>) {
     });
 }
 
+/// Saves workbooks after a pause in editing. This is a separate thread, because a long query must not
+/// delay the save.
+fn start_workbook_tasks(engine: Arc<Engine>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if let Err(e) = engine.autosave_workbooks() {
+            tracing::warn!("automatic save of workbooks failed: {e}");
+        }
+    });
+}
+
 /// Deletes unused extract files at start, and closes remote sessions that nobody uses.
 fn start_remote_tasks(engine: Arc<Engine>) {
     const MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -110,6 +121,7 @@ fn main() {
             let engine = Arc::new(Engine::new(EngineConfig::default(), sink)?);
             watcher::start(engine.clone(), trigger);
             start_scratch_tasks(engine.clone());
+            start_workbook_tasks(engine.clone());
             start_remote_tasks(engine.clone());
             app.manage(AppState { engine });
             Ok(())
@@ -157,6 +169,18 @@ fn main() {
             commands::cancel_remote,
             commands::duplicate_as_scratch,
             commands::keep_extract,
+            commands::list_workbooks,
+            commands::add_workbook,
+            commands::remove_workbook,
+            commands::open_workbook,
+            commands::close_workbook,
+            commands::edit_workbook,
+            commands::resolve_workbook,
+            commands::flush_workbooks,
+            commands::run_workbook,
+            commands::stop_workbook,
+            commands::workbook_literals,
+            commands::add_to_workbook,
             commands::show_in_explorer,
             commands::load_ui_state,
             commands::save_ui_state,
@@ -167,8 +191,9 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
-                    // The UI has already saved the scratch tables. This is a second chance.
+                    // The UI has already saved the scratch tables and the workbooks. This is a second chance.
                     let _ = state.engine.flush_scratch();
+                    let _ = state.engine.flush_workbooks();
                     state.engine.shutdown();
                 }
             }
