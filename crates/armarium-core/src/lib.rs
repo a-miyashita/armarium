@@ -13,6 +13,7 @@ pub mod naming;
 pub mod remote;
 pub mod secrets;
 pub mod sql;
+pub mod workbook;
 pub mod workspace;
 
 pub use engine::{Engine, EngineConfig, EventSink, NoEvents};

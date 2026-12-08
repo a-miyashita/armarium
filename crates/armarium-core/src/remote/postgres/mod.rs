@@ -10,13 +10,17 @@ use super::limit::Plan;
 use super::{CancelHandle, Fetched, RemoteColumn, RowSink, Session, BATCH_ROWS};
 use crate::error::{CoreError, Result};
 use crate::model::{
-    CellValue, ConnectionSettings, RemoteSchema, RemoteTable, RemoteTableKind, TlsMode,
+    CellValue, ConnectionSettings, ParamType, ParamValue, RemoteSchema, RemoteTable,
+    RemoteTableKind, TlsMode,
 };
 use crate::naming;
 use crate::secrets::Secret;
+use crate::workbook::params;
 use ::postgres::config::SslMode;
 use ::postgres::error::{ErrorPosition, SqlState};
+use ::postgres::types::{to_sql_checked, IsNull, ToSql, Type};
 use ::postgres::{CancelToken, Client, SimpleQueryMessage};
+use bytes::BytesMut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -112,6 +116,63 @@ fn convert_error(e: ::postgres::Error, cancel: Option<&AtomicBool>, prefix: usiz
     }
 }
 
+/// The value of a workbook parameter. Its type is the declared type (11. Workbooks, section 4).
+#[derive(Debug)]
+enum Bound {
+    Text(String),
+    Integer(i64),
+    /// The days since 2000-01-01.
+    Date(i32),
+}
+
+impl Bound {
+    fn new(p: &ParamValue) -> Result<Bound> {
+        params::check(p)?;
+        Ok(match p.param_type {
+            ParamType::Text => Bound::Text(p.value.clone()),
+            ParamType::Integer => Bound::Integer(p.value.parse().unwrap_or_default()),
+            ParamType::Date => {
+                let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1);
+                let days = params::parse_date(&p.value)
+                    .zip(epoch)
+                    .map(|(d, e)| d.signed_duration_since(e).num_days() as i32);
+                Bound::Date(days.unwrap_or_default())
+            }
+        })
+    }
+
+    fn sql_type(&self) -> Type {
+        match self {
+            Bound::Text(_) => Type::TEXT,
+            Bound::Integer(_) => Type::INT8,
+            Bound::Date(_) => Type::DATE,
+        }
+    }
+}
+
+impl ToSql for Bound {
+    fn to_sql(
+        &self,
+        ty: &Type,
+        out: &mut BytesMut,
+    ) -> std::result::Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        match self {
+            Bound::Text(s) => s.as_str().to_sql(ty, out),
+            Bound::Integer(n) => n.to_sql(ty, out),
+            Bound::Date(days) => {
+                out.extend_from_slice(&days.to_be_bytes());
+                Ok(IsNull::No)
+            }
+        }
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        [Type::TEXT, Type::INT8, Type::DATE].contains(ty)
+    }
+
+    to_sql_checked!();
+}
+
 struct PgCancel {
     token: CancelToken,
     tls: MakeRustlsConnect,
@@ -171,6 +232,7 @@ impl Session for PgSession {
     fn query(
         &mut self,
         sql: &str,
+        params: &[ParamValue],
         plan: Plan,
         cancel: &AtomicBool,
         sink: &mut dyn RowSink,
@@ -180,6 +242,8 @@ impl Session for PgSession {
             false => Ok(()),
         };
         check()?;
+        let bound = params.iter().map(Bound::new).collect::<Result<Vec<_>>>()?;
+        let types: Vec<Type> = bound.iter().map(Bound::sql_type).collect();
         // A drop of the transaction (every `?` below) rolls it back.
         let mut tx = self
             .client
@@ -191,9 +255,9 @@ impl Session for PgSession {
         // The server describes the columns. It refuses more than one statement here and in DECLARE,
         // because both use the extended protocol. Never send user SQL with the simple protocol.
         let st = tx
-            .prepare(sql)
+            .prepare_typed(sql, &types)
             .map_err(|e| convert_error(e, Some(cancel), 0))?;
-        if !st.params().is_empty() {
+        if st.params().len() != bound.len() {
             return Err(CoreError::InvalidArgument(
                 "a remote query cannot have parameters ($1)".into(),
             ));
@@ -217,7 +281,9 @@ impl Session for PgSession {
                 logical_type: types::logical_type(c.type_()),
             })
             .collect();
-        tx.execute(&format!("{DECLARE}{sql}"), &[])
+        let values: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|b| b as _).collect();
+        tx.prepare_typed(&format!("{DECLARE}{sql}"), &types)
+            .and_then(|st| tx.execute(&st, &values))
             .map_err(|e| convert_error(e, Some(cancel), DECLARE.len()))?;
         sink.columns(&columns)?;
 

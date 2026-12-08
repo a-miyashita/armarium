@@ -82,6 +82,7 @@ fn tables() -> Readable {
     Readable {
         working: vec!["sales".into()],
         extracts: vec![("__arm_ext_2".into(), "orders".into())],
+        ..Readable::default()
     }
 }
 
@@ -213,6 +214,70 @@ fn authorizer_makes_extracts_read_only() {
         "SELECT * FROM __arm_ext_2.sqlite_schema",
         "DROP TABLE orders",
         "DETACH __arm_ext_2",
+    ] {
+        assert!(check(&conn, &sb, sql).is_err(), "must refuse: {sql}");
+    }
+}
+
+#[test]
+fn authorizer_shows_workbook_results_only_through_their_views() {
+    let (_d, conn) = setup();
+    conn.execute_batch(
+        "CREATE TABLE __arm_res_7 (c0); CREATE TABLE __arm_res_8 (c0);
+         CREATE TEMP VIEW report (a) AS SELECT c0 FROM main.__arm_res_7;
+         CREATE TEMP VIEW other (a) AS SELECT c0 FROM main.__arm_res_8;",
+    )
+    .unwrap();
+    let sb = Sandbox::install(&conn).unwrap();
+    let check = |sql: &str| {
+        let mut t = tables();
+        t.results = vec![("Report".into(), "__arm_res_7".into())];
+        sb.begin(t, false);
+        let r = conn.prepare(sql).map(|_| ());
+        sb.end();
+        r
+    };
+    for sql in [
+        "SELECT a FROM report",
+        "SELECT count(*) FROM REPORT",
+        "SELECT 1 FROM temp.report",
+        "SELECT r.a FROM report r JOIN sales ON id = r.a",
+        "WITH x AS (SELECT a FROM report) SELECT * FROM x",
+        "INSERT INTO sales(id) SELECT a FROM report",
+    ] {
+        check(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    for sql in [
+        "SELECT * FROM __arm_res_7",
+        "SELECT count(*) FROM __arm_res_7",
+        "SELECT a FROM other",
+        "SELECT count(*) FROM other",
+        "WITH report AS (SELECT * FROM __arm_res_8) SELECT * FROM report",
+        "INSERT INTO report VALUES (1)",
+        "DELETE FROM report",
+        "DROP VIEW report",
+        "SELECT * FROM temp.sqlite_schema",
+    ] {
+        assert!(check(sql).is_err(), "must refuse: {sql}");
+    }
+    // Another tab has no workbook results.
+    sb.begin(tables(), false);
+    assert!(conn.prepare("SELECT a FROM report").is_err());
+    assert!(conn.prepare("SELECT count(*) FROM report").is_err());
+    sb.end();
+}
+
+#[test]
+fn a_cte_name_does_not_open_internal_tables() {
+    let (_d, conn) = setup();
+    conn.execute_batch("CREATE TABLE __arm_res_7 (c0)").unwrap();
+    let sb = Sandbox::install(&conn).unwrap();
+    for sql in [
+        "WITH __arm_x AS (SELECT * FROM __arm_res_7) SELECT * FROM __arm_x",
+        "WITH __arm_x AS (SELECT count(*) FROM __arm_res_7) SELECT * FROM __arm_x",
+        "WITH '__arm_x' AS (SELECT * FROM __arm_res_7) SELECT * FROM __arm_x",
+        "INSERT INTO sales(id) WITH __arm_ord_1_ins AS (SELECT * FROM __arm_res_7) \
+         SELECT * FROM __arm_ord_1_ins",
     ] {
         assert!(check(&conn, &sb, sql).is_err(), "must refuse: {sql}");
     }

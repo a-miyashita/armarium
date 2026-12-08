@@ -89,9 +89,9 @@ impl Inner {
         self.ws.rename_table(source, None, name)?;
         self.ws.set_owner(
             source,
-            ExtractOwner::Console {
+            Some(ExtractOwner::Console {
                 id: console.to_string(),
-            },
+            }),
         )?;
         self.ws.save()?;
         self.sync_tables();

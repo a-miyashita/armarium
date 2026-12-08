@@ -58,6 +58,13 @@ fn wanted_dirs(engine: &Engine) -> BTreeSet<PathBuf> {
             }
         }
     }
+    for w in engine.list_workbooks().unwrap_or_default() {
+        if let Some(d) = std::path::Path::new(&w.path).parent() {
+            if d.is_dir() {
+                dirs.insert(d.to_path_buf());
+            }
+        }
+    }
     dirs
 }
 

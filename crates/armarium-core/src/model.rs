@@ -110,6 +110,254 @@ pub struct RemoteSchema {
     pub tables: Vec<RemoteTable>,
 }
 
+pub type WorkbookId = String;
+
+/// A registered workbook, for the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookInfo {
+    pub id: WorkbookId,
+    pub path: String,
+    pub file_name: String,
+    pub exists: bool,
+}
+
+/// The type of a workbook parameter (11. Workbooks, section 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ParamType {
+    Text,
+    Date,
+    Integer,
+}
+
+/// A workbook parameter with its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ParamValue {
+    pub name: String,
+    pub param_type: ParamType,
+    /// The text as the user wrote it. It can be wrong for the type.
+    pub value: String,
+}
+
+/// What a workbook cell does (11. Workbooks, section 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum CellSpec {
+    /// Runs SQL on a connection and makes an extract.
+    Remote {
+        /// The name of the connection.
+        connection: String,
+        target: String,
+        /// `null`: no row limit.
+        #[ts(type = "number | null")]
+        limit: Option<u64>,
+    },
+    /// Runs SQL in SQLite and makes a workbook result.
+    Local { target: String },
+    /// Writes a workbook result or an extract to a file.
+    Output { name: String, path: String },
+    /// A directive that Armarium does not understand.
+    Invalid { text: String },
+}
+
+/// An error in the text of a workbook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookProblem {
+    /// The line in the file, from 1.
+    pub line: u32,
+    pub message: String,
+}
+
+/// The state of a workbook cell after its last run.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "state")]
+#[ts(export)]
+pub enum CellStatus {
+    /// The cell did not run yet, or the running workbook has not reached it.
+    Waiting,
+    #[serde(rename_all = "camelCase")]
+    Running {
+        /// Only for a remote cell: progress events have the task `remote:<runId>`.
+        run_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Done {
+        #[ts(type = "number")]
+        rows: u64,
+        elapsed_ms: u32,
+        /// The result stopped at a row limit. For an output cell: the data that it wrote.
+        truncated: bool,
+        /// The truncated extracts and results that a local cell reads (SQL names).
+        truncated_extracts: Vec<String>,
+    },
+    Error {
+        error: crate::error::ErrorPayload,
+    },
+}
+
+/// The rows of a local cell.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CellResult {
+    pub result_id: ViewId,
+    pub columns: Vec<ResultColumn>,
+    #[ts(type = "number")]
+    pub row_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookCell {
+    /// The ID stays the same until the workbook closes, also when the cell moves.
+    pub id: u32,
+    pub spec: CellSpec,
+    /// The line of the directive in the file, from 1.
+    pub line: u32,
+    pub sql: String,
+    pub status: CellStatus,
+    /// The cell, a parameter that it uses, or a cell above it changed after the last run.
+    pub stale: bool,
+    /// Only for a local cell.
+    pub result: Option<CellResult>,
+    /// Only for an output cell: the last file that it wrote.
+    pub last_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookProgress {
+    /// The number of the running cell in this run, from 1.
+    pub current: u32,
+    pub total: u32,
+    pub elapsed_ms: u32,
+}
+
+/// An open workbook.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookView {
+    pub id: WorkbookId,
+    pub path: String,
+    /// The whole text, with `\n` as the line ending.
+    pub text: String,
+    /// Grows with each change of the text.
+    #[ts(type = "number")]
+    pub version: u64,
+    pub params: Vec<ParamValue>,
+    pub cells: Vec<WorkbookCell>,
+    pub problems: Vec<WorkbookProblem>,
+    /// Some changes are not in the file yet.
+    pub dirty: bool,
+    pub save_error: Option<String>,
+    /// Another program changed the file, and Armarium has changes too. The user must decide.
+    pub conflict: bool,
+    pub running: Option<WorkbookProgress>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookParamEdit {
+    /// The name before the change. `null`: a new parameter.
+    pub old_name: Option<String>,
+    pub param: ParamValue,
+}
+
+/// A change of a workbook. Cells have the IDs of [`WorkbookCell`].
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "op")]
+#[ts(export)]
+pub enum WorkbookEdit {
+    #[serde(rename_all = "camelCase")]
+    SetText {
+        text: String,
+        /// The version of the text that the user changed.
+        #[ts(type = "number")]
+        base_version: u64,
+    },
+    SetSql {
+        cell: u32,
+        sql: String,
+    },
+    SetCell {
+        cell: u32,
+        spec: CellSpec,
+    },
+    InsertCell {
+        /// The next cell. `null` adds the cell at the end.
+        before: Option<u32>,
+        spec: CellSpec,
+        sql: String,
+    },
+    RemoveCell {
+        cell: u32,
+    },
+    /// Moves a cell. `to` is its new index.
+    MoveCell {
+        cell: u32,
+        to: u32,
+    },
+    SetValue {
+        name: String,
+        value: String,
+    },
+    SetParams {
+        params: Vec<WorkbookParamEdit>,
+    },
+}
+
+/// Which cells to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "what")]
+#[ts(export)]
+pub enum WorkbookRun {
+    All,
+    /// The cells that did not run, failed, or are stale.
+    Stale,
+    Cell {
+        cell: u32,
+    },
+}
+
+/// A literal that can become a parameter: `'2026-11-01'` → `:month_start`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkbookLiteral {
+    pub text: String,
+    pub param: String,
+}
+
+/// "Add to workbook…": a query of a remote console becomes a cell.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddToWorkbook {
+    pub workbook_id: WorkbookId,
+    /// The next cell. `null` adds the cell at the end.
+    pub before: Option<u32>,
+    pub connection_id: ConnectionId,
+    pub sql: String,
+    /// The SQL name of the extract.
+    pub name: String,
+    /// The literals that become parameters (from `workbook_literals`).
+    pub literals: Vec<WorkbookLiteral>,
+    /// The extract of the console. It moves to the workbook and gets the name `name`.
+    pub source_id: Option<SourceId>,
+}
+
 /// Where an extract came from (10. Remote sources and extracts, section 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +376,9 @@ pub struct Provenance {
     pub rows: u64,
     /// The fetch stopped at a row limit. More rows can exist on the remote side.
     pub truncated: bool,
+    /// Only for a workbook cell: the parameters of the SQL (`:name`). Refresh uses the same values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<ParamValue>>,
 }
 
 /// What made an extract. Only the same owner can replace it (10. Remote sources and extracts, section 5.1).
@@ -140,6 +391,8 @@ pub enum ExtractOwner {
     /// A double-click on a remote table. Each peek of the same table replaces the extract.
     #[serde(rename_all = "camelCase")]
     Peek { connection_id: ConnectionId },
+    /// A cell of a workbook.
+    Workbook { id: String },
 }
 
 /// A query on a remote database. Its result becomes an extract.
@@ -157,6 +410,11 @@ pub struct RemoteRun {
     #[ts(type = "number | null")]
     pub row_limit: Option<u64>,
     pub owner: ExtractOwner,
+    /// Only for a workbook cell: the SQL can use these parameters, and `row_limit` is a limit also for
+    /// SQL with a larger limit of its own.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub params: Option<Vec<ParamValue>>,
 }
 
 /// The result of a remote run.
@@ -708,6 +966,11 @@ pub enum CoreEvent {
         row_count: u64,
     },
     WorkspaceChanged,
+    /// The state of an open workbook changed, but not through an edit of the UI.
+    #[serde(rename_all = "camelCase")]
+    WorkbookChanged {
+        workbook_id: WorkbookId,
+    },
     #[serde(rename_all = "camelCase")]
     Progress {
         task: String,

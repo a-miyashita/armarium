@@ -8,6 +8,8 @@ import type { StatementResult } from "./bindings/StatementResult";
 import type { TableInfo } from "./bindings/TableInfo";
 import type { TableMeta } from "./bindings/TableMeta";
 import type { ViewSpec } from "./bindings/ViewSpec";
+import type { WorkbookInfo } from "./bindings/WorkbookInfo";
+import type { WorkbookView } from "./bindings/WorkbookView";
 import { nextNumber, type Console } from "./lib/consoles";
 
 export interface TableTab {
@@ -23,11 +25,18 @@ export interface ConsoleTab {
   consoleId: string;
 }
 
-export type Tab = TableTab | ConsoleTab;
+export interface WorkbookTab {
+  kind: "workbook";
+  workbookId: string;
+}
+
+export type Tab = TableTab | ConsoleTab | WorkbookTab;
 
 export const tableKey = (tableId: number) => `t${tableId}`;
 export const consoleKey = (consoleId: string) => `c${consoleId}`;
-export const tabKey = (t: Tab) => (t.kind === "table" ? tableKey(t.tableId) : consoleKey(t.consoleId));
+export const workbookKey = (workbookId: string) => `w${workbookId}`;
+export const tabKey = (t: Tab) =>
+  t.kind === "table" ? tableKey(t.tableId) : t.kind === "console" ? consoleKey(t.consoleId) : workbookKey(t.workbookId);
 
 /** What a console shows below its editor. Not saved. */
 export interface ConsoleRun {
@@ -43,6 +52,16 @@ export interface ConsoleRun {
 }
 
 export const EMPTY_RUN: ConsoleRun = { running: false, runId: null, error: null, results: [], activeResult: null, extract: null };
+
+/** How a workbook tab shows its workbook. Not saved. */
+export interface BookUi {
+  /** "Edit as text". */
+  text: boolean;
+  /** The cells that show their rows. */
+  open: number[];
+}
+
+export const EMPTY_BOOK_UI: BookUi = { text: false, open: [] };
 
 /** The schemas of a connection in the tree. */
 export type SchemaState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; schemas: RemoteSchema[] };
@@ -97,6 +116,13 @@ export interface State {
   lastConsole: Record<string, string>;
   /** Running work on an extract (refresh or count), by source ID. The value is the run ID. */
   extractJobs: Record<string, string>;
+  /** The registered workbooks. */
+  workbooks: WorkbookInfo[];
+  /** The open workbooks, by ID. */
+  books: Record<string, WorkbookView>;
+  bookUi: Record<string, BookUi>;
+  /** The console of the dialog "Add to workbook". */
+  addToWorkbook: string | null;
   /** The connection dialog: `{ id: null }` makes a new connection. */
   connectionDialog: { id: string | null } | null;
   settings: Settings;
@@ -136,6 +162,10 @@ export const useStore = create<State>((set, get) => ({
   runs: {},
   lastConsole: {},
   extractJobs: {},
+  workbooks: [],
+  books: {},
+  bookUi: {},
+  addToWorkbook: null,
   connectionDialog: null,
   settings: { language: "en", theme: "system", nullDisplay: "empty" },
   layout: { leftWidth: 260, leftCollapsed: false, editorHeight: 220 },
@@ -248,7 +278,7 @@ export function tableLabel(found: { source: SourceInfo; table: TableInfo }): str
   return table.sheet ? `${source.fileName} / ${table.sheet}` : source.fileName;
 }
 
-/** The table of the active tab, or null if a console is active. */
+/** The table of the active tab, or null if another tab is active. */
 export function activeTableId(s: State): number | null {
   const tab = s.tabs.find((t) => tabKey(t) === s.active);
   return tab?.kind === "table" ? tab.tableId : null;

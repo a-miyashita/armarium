@@ -1,7 +1,7 @@
 # 11. Workbooks
 
-- Status: Draft (not implemented; [ADR-0018](../adrs/0018-workbooks.md) is Accepted)
-- Last updated: 2026-12-06
+- Status: Draft (implemented in M9; [ADR-0018](../adrs/0018-workbooks.md) is Accepted)
+- Last updated: 2026-12-08
 
 ## 1. Overview
 
@@ -59,9 +59,14 @@ GROUP BY 1 ORDER BY 1;
 - The SQL of a cell is the text from the line after its directive to the next directive or the end of the file.
   A cell has one statement.
 - Other comments and blank lines are kept when Armarium writes the file.
+- Comments directly above a directive, after a blank line, belong to that directive. They move with its cell, and
+  they are not in the SQL of the cell above.
+- A directive that is not valid (for example, `-- @cell x`) stays in the file. The tab shows its line and the
+  problem, and the workbook does not run until it is corrected.
 - Connections are referred to by name. The file never contains credentials or host names.
 - A relative output path is relative to the folder of the workbook file. `{:name}` in a path is replaced with
-  the parameter value.
+  the parameter value. The value cannot contain characters that a file name cannot have (`< > : " / \ | ? *`), so
+  a value never selects another folder.
 
 ## 4. Parameters
 
@@ -97,18 +102,25 @@ GROUP BY 1 ORDER BY 1;
 
 - "Run all" runs the cells from top to bottom. It stops at the first error. "■ Stop" cancels the running cell.
   The cells after it do not run.
+- Before the first cell, Armarium checks all cells that will run: parameters, connections, names, and empty SQL.
+  If a check fails, no cell runs.
+- Cells that run use the text at the start of the run. The user can edit the workbook during a run.
 - "▶" on a cell runs only that cell. It uses the current extracts and workbook results.
 - Each cell shows its state: `Waiting`, `Fetching… N rows`, `✓ N rows · time`, `Error`, or `Stale`.
 - A cell is **stale** when its SQL or a parameter that it uses changed after its last run, or when a cell
-  above it ran again. "Run stale cells" runs only those, in order.
-- Output cells overwrite the file without a question. They write to a temporary file and replace the file
+  above it ran again. A remote cell reads nothing from other cells, so only its own changes make it stale.
+- "Run stale cells" runs the stale cells, the cells that did not run, and the cells that failed, in order. A local
+  cell or an output cell below a cell that runs also runs.
+- A cell that fails keeps its old extract or its old result.
+- Output cells overwrite the file without a question. They make the folder if it does not exist. They write to a temporary file and replace the file
   atomically. The cell shows the last file that it wrote.
-- Workbook results stay in the session database until the workbook tab closes. They are not saved, and other
+- Workbook results stay in the session database until the workbook tab closes. A local cell sees only the
+  results of the cells above it. They are not saved, and other
   consoles cannot see them. To keep one, use an output cell or "Save as scratch".
 - A local cell reads a workbook result by its name (`FROM report`). Implementation (checked in M8-0):
   - The result is an internal result table (`__arm_res_N`).
-  - Just before a local cell of the workbook runs, Armarium creates a temporary view for each result of the
-    workbook (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_N`). It drops the views after the cell.
+  - Just before a local cell of the workbook runs, Armarium creates a temporary view for each result
+    above the cell (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_N`). It drops the views after the cell.
   - The SQLite authorizer reports a read through a view with the view name as the accessor. The sandbox allows
     a read of `__arm_res_N` only through these views, and it allows no writes to them (the read-only set of
     [ADR-0018](../adrs/0018-workbooks.md), section 5).
@@ -135,9 +147,11 @@ GROUP BY 1 ORDER BY 1;
 - Armarium saves the workbook file when the user changes a cell or a parameter (as for scratch sources: 2 seconds
   after the last change, and when the tab closes).
 - Armarium monitors the file. If another program (for example, an AI agent or Git) changes it, Armarium reloads
-  it when there are no unsaved changes. If there are, it asks the user.
+  it when there are no unsaved changes. If there are, the tab asks the user: use the file, or keep the changes and
+  overwrite the file. Armarium does not save the workbook until the user decides.
+- If the file is missing, the next save writes it again.
 - Extracts that a workbook makes belong to the workbook. Unregistering the workbook asks whether to delete its
-  extracts too.
+  extracts too. Extracts that stay have no owner. They can be refreshed with their last parameter values.
 
 ## 8. UI
 
@@ -163,6 +177,10 @@ GROUP BY 1 ORDER BY 1;
 ```
 
 - When not running, the toolbar has "▶ Run all", "↻ Run stale cells", and "+ Cell".
+- "⋯" on a cell: Edit cell (connection, name, limit, or output path), Insert a cell above, Move up, Move down,
+  Delete cell.
+- "Edit…" next to the parameters adds, renames, and deletes parameters. It does not change the SQL of the cells.
+- Ctrl+Enter in a cell runs that cell. Ctrl+S saves the file now.
 - A cell shows its result grid under the SQL when the user expands it.
 - "Edit as text" shows the whole `.armsql` text in one editor.
 

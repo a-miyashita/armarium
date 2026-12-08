@@ -134,3 +134,14 @@ The spike M8-0 checked these changes with the `Sandbox` of today. They are imple
   the read-only set. This is safe, because SQL names are unique in the workspace.
 - The authorizer also records the extracts that a statement reads. Armarium uses this for the truncated warning of a
   local result.
+
+### 2026-12-08: Implementation notes for workbook results
+
+- **Reads through a CTE name.** SQLite gives the name of a common table expression as the accessor. Before this
+  change, `WITH __arm_x AS (SELECT * FROM __arm_res_1) SELECT * FROM __arm_x` could read internal tables, because
+  the accessor looked like an internal trigger. The read was possible only in the same session, and writes were
+  refused. Now an internal accessor can read only the
+  tables that the internal triggers need (`__arm_ord_*`).
+- **`SELECT count(*)` through a view.** SQLite reports this read with an empty column name and no accessor. The
+  authorizer allows it for the results of the cells above, only while a cell of the workbook runs.
+- Armarium creates views only for the results of the cells above the cell that runs.

@@ -244,6 +244,7 @@ pub async fn run_sql(
                 read_only: false,
                 allow_no_undo,
                 row_limit: Some(LOCAL_ROW_LIMIT),
+                ..SqlOptions::default()
             },
         ))
     })
@@ -405,6 +406,118 @@ pub async fn keep_extract(
         e.keep_extract(&source_id, &name, &console_id)
     })
     .await
+}
+
+// ----- Workbooks (11. Workbooks) -----
+
+#[tauri::command]
+pub async fn list_workbooks(state: State<'_, AppState>) -> CmdResult<Vec<WorkbookInfo>> {
+    blocking(&state, |e| e.list_workbooks()).await
+}
+
+/// Registers a workbook file. `create` writes a new empty workbook first. Returns the ID.
+#[tauri::command]
+pub async fn add_workbook(
+    state: State<'_, AppState>,
+    path: String,
+    create: bool,
+) -> CmdResult<WorkbookId> {
+    blocking(&state, move |e| {
+        e.add_workbook(&PathBuf::from(path), create)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    delete_extracts: bool,
+) -> CmdResult<()> {
+    blocking(&state, move |e| {
+        e.remove_workbook(&workbook_id, delete_extracts)
+    })
+    .await
+}
+
+/// Opens a workbook, or returns the state of an open one.
+#[tauri::command]
+pub async fn open_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+) -> CmdResult<WorkbookView> {
+    blocking(&state, move |e| e.open_workbook(&workbook_id)).await
+}
+
+/// `discard` closes the workbook also if its changes cannot be saved.
+#[tauri::command]
+pub async fn close_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    discard: bool,
+) -> CmdResult<()> {
+    blocking(&state, move |e| e.close_workbook(&workbook_id, discard)).await
+}
+
+#[tauri::command]
+pub async fn edit_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    edit: WorkbookEdit,
+) -> CmdResult<WorkbookView> {
+    blocking(&state, move |e| e.edit_workbook(&workbook_id, edit)).await
+}
+
+/// Decides a conflict with another program: keep the text of Armarium, or take the text of the file.
+#[tauri::command]
+pub async fn resolve_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    keep: bool,
+) -> CmdResult<WorkbookView> {
+    blocking(&state, move |e| e.resolve_workbook(&workbook_id, keep)).await
+}
+
+/// Saves all workbooks now. Returns the workbooks that could not be saved.
+#[tauri::command]
+pub async fn flush_workbooks(state: State<'_, AppState>) -> CmdResult<Vec<WorkbookId>> {
+    blocking(&state, |e| Ok(e.flush_workbooks())).await
+}
+
+/// Runs cells. Returns after the last cell.
+#[tauri::command]
+pub async fn run_workbook(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    run: WorkbookRun,
+) -> CmdResult<WorkbookView> {
+    blocking(&state, move |e| e.run_workbook(&workbook_id, run)).await
+}
+
+#[tauri::command]
+pub async fn stop_workbook(state: State<'_, AppState>, workbook_id: String) -> CmdResult<()> {
+    blocking(&state, move |e| {
+        e.stop_workbook(&workbook_id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn workbook_literals(
+    state: State<'_, AppState>,
+    workbook_id: String,
+    sql: String,
+) -> CmdResult<Vec<WorkbookLiteral>> {
+    blocking(&state, move |e| e.workbook_literals(&workbook_id, &sql)).await
+}
+
+#[tauri::command]
+pub async fn add_to_workbook(
+    state: State<'_, AppState>,
+    request: AddToWorkbook,
+) -> CmdResult<WorkbookView> {
+    blocking(&state, move |e| e.add_to_workbook(&request)).await
 }
 
 /// Shows the file in Explorer (`explorer /select,`).

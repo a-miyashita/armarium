@@ -1,7 +1,7 @@
 # 09. Roadmap and implementation plan
 
 - Status: Draft
-- Last updated: 2026-12-07
+- Last updated: 2026-12-08
 
 ## 1. Milestones
 
@@ -123,7 +123,7 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 
 ### M8 Remote sources and extracts
 
-For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md). M8 is implemented (2026-12-07). The WORKBOOKS group of the tree comes with M9.
+For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-extracts.md). M8 is implemented (2026-12-07).
 
 | ID | Task | Depends on |
 |---|---|---|
@@ -140,7 +140,7 @@ For the behavior, see [10. Remote sources and extracts](10-remote-sources-and-ex
 
 ### M9 Workbooks
 
-For the behavior, see [11. Workbooks](11-workbooks.md).
+For the behavior, see [11. Workbooks](11-workbooks.md). M9 is implemented (2026-12-08).
 
 | ID | Task | Depends on |
 |---|---|---|

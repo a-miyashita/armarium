@@ -1,4 +1,4 @@
-// The main window: toolbar, source tree, tabs (tables and consoles), and status bar (03. UI).
+// The main window: toolbar, source tree, tabs (tables, consoles, and workbooks), and status bar (03. UI).
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { addFiles, closeConsole, closeTableTab, redo, refreshMeta, refreshSources, saveAll, saveTable, saveTableAs, setView, undo } from "./actions";
 import { api } from "./api";
 import type { CoreEvent } from "./bindings/CoreEvent";
+import { AddToWorkbookDialog } from "./components/AddToWorkbookDialog";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { ConsolePane } from "./components/ConsolePane";
 import { ContextMenu, showMenu } from "./components/ContextMenu";
@@ -16,8 +17,10 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SourceTree } from "./components/SourceTree";
 import { Splitter } from "./components/Splitter";
 import { TableGrid } from "./components/TableGrid";
+import { WorkbookPane } from "./components/WorkbookPane";
 import { newConsole, refreshConnections } from "./remote";
-import { activeTableId, ask, connectionName, findTable, needsSave, tabKey, tableLabel, useStore, type Tab } from "./store";
+import { activeTableId, ask, connectionName, findTable, needsSave, showError, tabKey, tableLabel, useStore, workbookKey, type Tab } from "./store";
+import { activeWorkbook, closeWorkbook, flushAllEdits, refreshBook, refreshWorkbooks, saveWorkbook, workbookName } from "./workbooks";
 
 function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: () => void }) {
   const { t } = useTranslation();
@@ -105,6 +108,8 @@ function TabBar() {
   const consoles = useStore((s) => s.consoles);
   const connections = useStore((s) => s.connections);
   const runs = useStore((s) => s.runs);
+  const workbooks = useStore((s) => s.workbooks);
+  const books = useStore((s) => s.books);
   const { t } = useTranslation();
 
   const describe = (tab: Tab) => {
@@ -117,6 +122,17 @@ function TabBar() {
         dirty: needsSave(sources, metas[tab.tableId]),
         data: "",
         close: () => void closeTableTab(tab.tableId),
+      };
+    }
+    if (tab.kind === "workbook") {
+      const b = books[tab.workbookId];
+      return {
+        label: workbookName(workbooks, tab.workbookId),
+        title: workbooks.find((w) => w.id === tab.workbookId)?.path,
+        mark: b?.running ? "◌" : null,
+        dirty: !!b && (b.conflict || b.saveError != null),
+        data: "",
+        close: () => void closeWorkbook(tab.workbookId),
       };
     }
     const c = consoles.find((x) => x.id === tab.consoleId);
@@ -235,6 +251,7 @@ export function App() {
   const layout = useStore((s) => s.layout);
   const active = useStore(activeTableId);
   const tab = useStore((s) => s.tabs.find((x) => tabKey(x) === s.active));
+  const addTo = useStore((s) => s.addToWorkbook);
   const connectionDialog = useStore((s) => s.connectionDialog);
   const theme = useStore((s) => s.settings.theme);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -255,6 +272,9 @@ export function App() {
       } else if (ev.type === "workspaceChanged") {
         void refreshSources();
         void refreshConnections();
+        void refreshWorkbooks();
+      } else if (ev.type === "workbookChanged") {
+        refreshBook(ev.workbookId);
       } else if (ev.type === "progress") {
         useStore.setState((s) => {
           const { [ev.task]: _old, ...progress } = s.progress;
@@ -290,13 +310,16 @@ export function App() {
       // Armarium saves the scratch tables first. A table that failed stays in the list.
       await api.flushScratch().catch(() => []);
       const dirty = await api.dirtyTables().catch(() => []);
-      if (!dirty.length) return;
+      const unsent = await flushAllEdits();
+      const books = new Set([...unsent, ...(await api.flushWorkbooks().catch(() => []))]);
+      if (!dirty.length && !books.size) return;
       event.preventDefault();
       const sources = useStore.getState().sources;
       const list = dirty.map((d) => {
         const f = findTable(sources, d.id);
         return f ? tableLabel(f) : d.sqlName;
       });
+      for (const id of books) list.push(workbookName(useStore.getState().workbooks, id));
       const r = await ask({
         title: t("dialog.exitTitle"),
         body: t("dialog.exitBody"),
@@ -308,7 +331,17 @@ export function App() {
         ],
       });
       if (r.button === "cancel") return;
-      if (r.button === "save" && !(await saveAll())) return;
+      if (r.button === "save") {
+        if (!(await saveAll())) return;
+        const failed = [...(await flushAllEdits()), ...(await api.flushWorkbooks())];
+        if (failed.length) {
+          // The workbook tab shows the reason.
+          const s = useStore.getState();
+          if (s.books[failed[0]]) s.activate(workbookKey(failed[0]));
+          showError(t("workbook.notSaved", { name: workbookName(s.workbooks, failed[0]) }));
+          return;
+        }
+      }
       await win.destroy();
     });
     return () => {
@@ -333,7 +366,9 @@ export function App() {
       const key = e.key.toLowerCase();
       if (key === "s") {
         e.preventDefault();
-        if (e.shiftKey) void saveTableAs();
+        const book = activeWorkbook();
+        if (book) void saveWorkbook(book);
+        else if (e.shiftKey) void saveTableAs();
         else void saveTable();
       } else if (key === "o") {
         e.preventDefault();
@@ -405,6 +440,7 @@ export function App() {
           <div className="grid-area">
             {tab?.kind === "table" && <TableGrid key={tab.tableId} tableId={tab.tableId} />}
             {tab?.kind === "console" && <ConsolePane key={tab.consoleId} consoleId={tab.consoleId} />}
+            {tab?.kind === "workbook" && <WorkbookPane key={tab.workbookId} workbookId={tab.workbookId} />}
             {!tab && <div className="placeholder">{t("grid.noTable")}</div>}
           </div>
         </section>
@@ -413,6 +449,7 @@ export function App() {
       <Message />
       <ContextMenu />
       <DialogHost />
+      {addTo && <AddToWorkbookDialog key={addTo} consoleId={addTo} />}
       {connectionDialog && <ConnectionDialog key={connectionDialog.id} id={connectionDialog.id} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {exportOpen && active != null && <ExportDialog target={{ table: active }} defaultName={activeName} onClose={() => setExportOpen(false)} />}

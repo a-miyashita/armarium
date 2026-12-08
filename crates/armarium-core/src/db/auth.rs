@@ -158,6 +158,9 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
 /// Table-valued functions that user SQL can read.
 const ALLOWED_TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
+/// The prefix of the order tables (`engine::views::ord_table`).
+const TRIGGER_TABLE_PREFIX: &str = "__arm_ord_";
+
 const ROWID_NAMES: &[&str] = &["rowid", "oid", "_rowid_"];
 
 /// The tables that user SQL can use.
@@ -167,6 +170,8 @@ pub struct Readable {
     pub working: Vec<String>,
     /// Extracts: read only. The name of the attached database, and the name of its table.
     pub extracts: Vec<(String, String)>,
+    /// Workbook results: read only. The name of the temporary view, and its result table.
+    pub results: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -176,6 +181,8 @@ struct State {
     working: HashSet<String>,
     /// Attached database → its data table (folded names). User SQL can only read them.
     extracts: HashMap<String, String>,
+    /// Temporary view → its result table (folded names). User SQL reads the table only through the view.
+    results: HashMap<String, String>,
     /// The attached databases that the statement reads.
     extract_reads: BTreeSet<String>,
     /// Forbid all writes (`query` tool and `--read-only`).
@@ -205,6 +212,14 @@ pub struct Sandbox {
 
 fn is_internal(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with("__arm_")
+}
+
+/// The tables of the internal triggers.
+///
+/// SQLite also gives the name of a CTE as the accessor. So `WITH __arm_x AS (SELECT … FROM __arm_res_1)`
+/// looks like a trigger. With this rule, such SQL can read only the row order of a table.
+fn is_trigger_table(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with(TRIGGER_TABLE_PREFIX)
 }
 
 impl Sandbox {
@@ -253,6 +268,11 @@ impl Sandbox {
             .extracts
             .iter()
             .map(|(db, t)| (db.to_ascii_lowercase(), t.to_ascii_lowercase()))
+            .collect();
+        st.results = tables
+            .results
+            .iter()
+            .map(|(view, t)| (view.to_ascii_lowercase(), t.to_ascii_lowercase()))
             .collect();
         st.extract_reads.clear();
         st.read_only = read_only;
@@ -321,6 +341,24 @@ fn extract_read(st: &State, ctx: &AuthContext<'_>) -> Option<String> {
     }
 }
 
+/// True if the action reads a workbook result: the view itself, or the result table through its view.
+///
+/// For a view with no used column (`SELECT count(*) FROM report`), SQLite also reports a read of the
+/// result table with an empty column name and without an accessor. This read gives only the number of
+/// rows, and the cell can read all rows of its results anyway.
+fn result_read(st: &State, ctx: &AuthContext<'_>, table: &str, column: &str) -> bool {
+    let table = table.to_ascii_lowercase();
+    match ctx.database_name {
+        Some("main") => {
+            let through = |view: &str| st.results.get(&view.to_ascii_lowercase()) == Some(&table);
+            ctx.accessor.is_some_and(through)
+                || (column.is_empty() && st.results.values().any(|t| *t == table))
+        }
+        Some("temp") => st.results.contains_key(&table),
+        _ => false,
+    }
+}
+
 /// Returns `Ok(Some(table))` for an allowed write, `Ok(None)` for another allowed
 /// operation, and `Err(reason)` for a refused operation.
 fn decide(st: &State, ctx: &AuthContext<'_>) -> Result<Option<String>, String> {
@@ -330,10 +368,14 @@ fn decide(st: &State, ctx: &AuthContext<'_>) -> Result<Option<String>, String> {
     let working = |t: &str| in_main && st.working.contains(&t.to_ascii_lowercase());
     match ctx.action {
         AuthAction::Select | AuthAction::Recursive => Ok(None),
-        AuthAction::Read { table_name, .. } => {
+        AuthAction::Read {
+            table_name,
+            column_name,
+        } => {
             if working(table_name)
                 || extract_read(st, ctx).is_some()
-                || (internal_trigger && is_internal(table_name))
+                || result_read(st, ctx, table_name, column_name)
+                || (internal_trigger && is_trigger_table(table_name))
                 || ALLOWED_TABLE_FUNCTIONS.contains(&table_name.to_ascii_lowercase().as_str())
             {
                 Ok(None)
@@ -417,7 +459,7 @@ fn write_target(
     internal_trigger: bool,
     is_working: bool,
 ) -> Result<Option<String>, String> {
-    if internal_trigger && is_internal(table) {
+    if internal_trigger && is_trigger_table(table) {
         return Ok(None);
     }
     if st.read_only {

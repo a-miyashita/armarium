@@ -64,6 +64,7 @@ impl Env {
                     fetched_at: "2026-12-07T00:00:00Z".into(),
                     rows: rows as u64,
                     truncated,
+                    params: None,
                 })?;
                 let old = i.ws.put_extract(&id, f.path(), name, owner())?;
                 i.ws.save()?;

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openTable, quoteName, saveResultAsScratch } from "../actions";
 import { api } from "../api";
-import type { StatementResult } from "../bindings/StatementResult";
+import type { ResultColumn } from "../bindings/ResultColumn";
+import type { TableMeta } from "../bindings/TableMeta";
 import { ownerOf, sameOwner, type Console, type RowLimit } from "../lib/consoles";
 import { mountEditor, setCompletion } from "../lib/editors";
 import { cancelConsole, insertIntoConsole, localRunning, runConsole, setConsoleText } from "../remote";
@@ -166,11 +167,15 @@ function RemoteToolbar({ c, run }: { c: Console; run: ConsoleRun }) {
         </select>
       </label>
       <History c={c} />
+      <span className="grow" />
+      <button disabled={run.running || !connection || !c.text.trim()} onClick={() => useStore.setState({ addToWorkbook: c.id })}>
+        + {t("workbook.addTo")}
+      </button>
     </div>
   );
 }
 
-function seconds(ms: number): string {
+export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 }
 
@@ -179,13 +184,7 @@ function ExtractOutcome({ run }: { run: ConsoleRun }) {
   const { t } = useTranslation();
   const tableId = run.extract?.result.tableId;
   const meta = useStore((s) => (tableId != null ? s.metas[tableId] : undefined));
-  const version = useStore((s) => (tableId != null ? (s.versions[tableId] ?? 0) : 0));
   const exists = useStore((s) => tableId != null && !!findTable(s.sources, tableId));
-  const columns = useMemo<GridColumnDef[]>(
-    () => (meta?.columns ?? []).map((x) => ({ id: x.sqlName, title: x.displayName || x.sqlName, type: x.logicalType })),
-    [meta?.columns],
-  );
-  const fetch = useCallback(async (offset: number, limit: number) => toPage(await api.fetchRows(tableId!, null, offset, limit)), [tableId]);
   if (!run.extract || !meta || !exists) {
     return !run.error && <div className="placeholder">{t(run.running ? "console.running" : "console.noExtract")}</div>;
   }
@@ -206,9 +205,21 @@ function ExtractOutcome({ run }: { run: ConsoleRun }) {
           {t("extract.truncated", { rows: result.rows.toLocaleString() })} {result.limitHint && t("console.limitHint")}
         </div>
       )}
-      <PagedGrid sourceKey={`x${tableId}`} version={version} total={meta.rowCount} columns={columns} fetch={fetch} editable={false} />
+      <ExtractGrid meta={meta} />
     </>
   );
+}
+
+/** The rows of an extract. */
+export function ExtractGrid({ meta }: { meta: TableMeta }) {
+  const id = meta.id;
+  const version = useStore((s) => s.versions[id] ?? 0);
+  const columns = useMemo<GridColumnDef[]>(
+    () => meta.columns.map((x) => ({ id: x.sqlName, title: x.displayName || x.sqlName, type: x.logicalType })),
+    [meta.columns],
+  );
+  const fetch = useCallback(async (offset: number, limit: number) => toPage(await api.fetchRows(id, null, offset, limit)), [id]);
+  return <PagedGrid sourceKey={`x${id}`} version={version} total={meta.rowCount} columns={columns} fetch={fetch} editable={false} />;
 }
 
 function LocalResults({ c, run }: { c: Console; run: ConsoleRun }) {
@@ -252,7 +263,7 @@ function LocalResults({ c, run }: { c: Console; run: ConsoleRun }) {
         <div className="truncated">{t("sql.truncatedExtracts", { names: active.truncatedExtracts.join(", ") })}</div>
       )}
       {active ? (
-        <ResultGrid key={active.resultId} result={active} />
+        <ResultGrid key={active.resultId} id={active.resultId!} columns={active.columns} rowCount={active.rowCount} />
       ) : (
         !run.error && results.length === 0 && <div className="placeholder">{t(run.running ? "console.running" : "sql.noResult")}</div>
       )}
@@ -261,18 +272,15 @@ function LocalResults({ c, run }: { c: Console; run: ConsoleRun }) {
   );
 }
 
-function ResultGrid({ result }: { result: StatementResult }) {
-  const id = result.resultId!;
-  const columns = useMemo<GridColumnDef[]>(
-    () => result.columns.map((c, i) => ({ id: `c${i}`, title: c.name, type: c.logicalType })),
-    [result.columns],
-  );
+/** The rows of a local query. */
+export function ResultGrid({ id, columns: list, rowCount }: { id: number; columns: ResultColumn[]; rowCount: number }) {
+  const columns = useMemo<GridColumnDef[]>(() => list.map((c, i) => ({ id: `c${i}`, title: c.name, type: c.logicalType })), [list]);
   const fetch = useCallback(async (offset: number, limit: number) => toPage(await api.fetchResult(id, offset, limit)), [id]);
   return (
     <PagedGrid
       sourceKey={`r${id}`}
       version={0}
-      total={result.rowCount}
+      total={rowCount}
       columns={columns}
       fetch={fetch}
       editable={false}

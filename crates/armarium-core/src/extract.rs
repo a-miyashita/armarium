@@ -421,6 +421,7 @@ mod tests {
             fetched_at: "2026-12-07T12:00:00Z".into(),
             rows,
             truncated: false,
+            params: None,
         }
     }
 

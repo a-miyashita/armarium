@@ -1,4 +1,4 @@
-// The SQL editors of the consoles. Only the active console is in the page. The state of the
+// The SQL editors of the consoles and the workbooks. Only the active tab is in the page. The state of the
 // others (text, cursor, undo) stays here.
 import { autocompletion } from "@codemirror/autocomplete";
 import { PostgreSQL, sql, SQLite, type SQLNamespace } from "@codemirror/lang-sql";
@@ -23,7 +23,7 @@ function languageFor(remote: boolean, schema: SQLNamespace) {
     : sql({ dialect: SQLite, upperCaseKeywords: true, schema });
 }
 
-/** Shows the editor of a console. Returns a function that removes it and keeps its state. */
+/** Shows an editor. Returns a function that removes it and keeps its state. */
 export function mountEditor(id: string, parent: HTMLElement, text: string, remote: boolean, handlers: EditorHandlers) {
   const state =
     states.get(id) ??
@@ -81,11 +81,11 @@ export function insertText(id: string, text: string): boolean {
 }
 
 /** Replaces the whole text. */
-export function replaceText(id: string, text: string) {
+export function replaceText(id: string, text: string, focus = true) {
   const view = views.get(id);
   if (view) {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
-    view.focus();
+    if (focus) view.focus();
     return;
   }
   const state = states.get(id);
@@ -116,4 +116,9 @@ export function showPosition(id: string, offset: number) {
 
 export function forgetEditor(id: string) {
   states.delete(id);
+}
+
+/** Forgets all editors of a workbook. */
+export function forgetEditors(prefix: string) {
+  for (const id of states.keys()) if (id.startsWith(prefix)) states.delete(id);
 }

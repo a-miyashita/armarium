@@ -3,6 +3,7 @@
 Your cabinet of tables — view, edit, and query CSV, TSV, and Excel files with SQL.
 
 It can also keep the results of PostgreSQL queries as local tables (extracts), to combine them with your files.
+Workbooks (`.armsql` files) run such a job again with new parameter values and write the result to CSV or Excel files.
 
 Armarium is a Windows desktop application. You register tabular files in a workspace. Then you can
 show them, edit cells, save them in their original format, and aggregate them with SQL (SQLite).
