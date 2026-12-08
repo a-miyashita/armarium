@@ -5,6 +5,7 @@ import { PostgreSQL, sql, SQLite, type SQLNamespace } from "@codemirror/lang-sql
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
+import { editorTheme } from "./editorTheme";
 import { statementAt } from "./statement";
 
 const language = new Compartment();
@@ -30,6 +31,7 @@ export function mountEditor(id: string, parent: HTMLElement, text: string, remot
       doc: text,
       extensions: [
         basicSetup,
+        editorTheme,
         language.of(languageFor(remote, {})),
         autocompletion({ activateOnTyping: true }),
         Prec.highest(
