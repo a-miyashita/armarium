@@ -69,7 +69,7 @@ These are not known for certain. Check them with a test package. If one fails, a
 ### 5. Store listing
 
 - Category: Developer tools (or Productivity). Price: free.
-- A privacy policy page is required because the application can store connection details for remote databases (ADR-0017). Put a short page in the repository and publish it with GitHub Pages. It says that Tabellica sends no data to us and has no telemetry.
+- A privacy policy page is required because the application can store connection details for remote databases (ADR-0017). The page is [docs/privacy-policy.md](../privacy-policy.md). Publish it with GitHub Pages, or give its GitHub URL. It says that Tabellica sends no data to us and has no telemetry.
 - Screenshots, a description, and the IARC age rating questionnaire are done by the maintainer in Partner Center.
 
 ### 6. Other ways to install
