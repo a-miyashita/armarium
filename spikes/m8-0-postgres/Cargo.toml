@@ -1,5 +1,5 @@
 [package]
-name = "armarium-spike-pg"
+name = "tabellica-spike-pg"
 description = "M8-0 spike: PostgreSQL client, extracts into SQLite, LIMIT detection, workbook parameters"
 version = "0.0.0"
 edition = "2021"
@@ -9,9 +9,9 @@ publish = false
 [workspace]
 
 [dependencies]
-# Only for the authorizer experiment. armarium-core enables the rusqlite "session" feature, which needs
+# Only for the authorizer experiment. tabellica-core enables the rusqlite "session" feature, which needs
 # libclang (bindgen) to build.
-armarium-core = { path = "../../crates/armarium-core", optional = true }
+tabellica-core = { path = "../../crates/tabellica-core", optional = true }
 rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
 postgres = { version = "0.19", features = ["with-chrono-0_4"] }
 tokio-postgres-rustls = "0.14"
@@ -23,4 +23,4 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 anyhow = "1"
 
 [features]
-core-authz = ["dep:armarium-core"]
+core-authz = ["dep:tabellica-core"]

@@ -15,16 +15,18 @@ import { ask, EMPTY_BOOK_UI, showError, showInfo, tabKey, useStore, workbookKey,
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
-const FILTERS = [{ name: "Armarium workbook", extensions: ["armsql"] }];
+const FILTERS = [{ name: "Tabellica workbook", extensions: ["tabsql", "armsql"] }];
+const NEW_FILTERS = [{ name: "Tabellica workbook", extensions: ["tabsql"] }];
 
-export const isWorkbook = (path: string) => /\.armsql$/i.test(path);
+// `.armsql`: workbooks that Armarium (the old name of Tabellica) made (ADR-0019).
+export const isWorkbook = (path: string) => /\.(tabsql|armsql)$/i.test(path);
 
 /** The ID of the editor of a cell, or of the whole text. */
 export const bookEditor = (id: string, cell: number | "text") => `${workbookKey(id)}:${cell}`;
 
 /** The name for tabs and the tree: the file name without the extension. */
 export function workbookName(workbooks: WorkbookInfo[], id: string): string {
-  return workbooks.find((w) => w.id === id)?.fileName.replace(/\.armsql$/i, "") ?? "?";
+  return workbooks.find((w) => w.id === id)?.fileName.replace(/\.(tabsql|armsql)$/i, "") ?? "?";
 }
 
 export function activeWorkbook(s: State = useStore.getState()): string | null {
@@ -234,10 +236,10 @@ export async function openWorkbookFile(path?: string) {
 
 /** Makes a new workbook file. Returns its ID, or null if the user cancels. */
 export async function newWorkbook(show: boolean): Promise<string | null> {
-  const picked = await saveDialog({ defaultPath: "workbook.armsql", filters: FILTERS });
+  const picked = await saveDialog({ defaultPath: "workbook.tabsql", filters: NEW_FILTERS });
   if (!picked) return null;
   try {
-    const id = await api.addWorkbook(isWorkbook(picked) ? picked : `${picked}.armsql`, true);
+    const id = await api.addWorkbook(isWorkbook(picked) ? picked : `${picked}.tabsql`, true);
     await refreshWorkbooks();
     if (show) await openWorkbook(id);
     return id;

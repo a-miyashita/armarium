@@ -5,7 +5,7 @@
 
 ## 1. Overview
 
-Armarium gives its functions as a [Model Context Protocol](https://modelcontextprotocol.io/) server.
+Tabellica gives its functions as a [Model Context Protocol](https://modelcontextprotocol.io/) server.
 MCP clients (AI agents) such as Claude Desktop and Claude Code can then read, aggregate, and transform the registered files.
 
 For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
@@ -14,16 +14,16 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 | Mode | How it starts | State | Phase |
 |---|---|---|---|
-| Standalone (stdio) | The MCP client starts `armarium-mcp.exe`. | A session database that is independent of the GUI. The workspace settings are shared. | M5 |
-| GUI-attached (later) | `armarium-mcp.exe --attach` connects to the running GUI through a named pipe. | Operates on the same working copies as the GUI (including changes that are not saved). | M6 or later |
+| Standalone (stdio) | The MCP client starts `tabellica-mcp.exe`. | A session database that is independent of the GUI. The workspace settings are shared. | M5 |
+| GUI-attached (later) | `tabellica-mcp.exe --attach` connects to the running GUI through a named pipe. | Operates on the same working copies as the GUI (including changes that are not saved). | M6 or later |
 
 ### 2.1 Example client configuration
 
 ```json
 {
   "mcpServers": {
-    "armarium": {
-      "command": "C:\\Program Files\\Armarium\\armarium-mcp.exe",
+    "tabellica": {
+      "command": "C:\\Program Files\\Tabellica\\tabellica-mcp.exe",
       "args": []
     }
   }
@@ -36,7 +36,7 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--workspace <path>` | Path of `workspace.json` | `%APPDATA%\Armarium\workspace.json` |
+| `--workspace <path>` | Path of `workspace.json` | `%APPDATA%\Tabellica\workspace.json` |
 | `--read-only` | Removes the write tools (`execute`, `save_table`, `discard_changes`, `register_source`, `unregister_source`, `export_result`) | Off |
 | `--allow-dir <path>` | A directory from which `register_source` can register files. You can give this option more than one time. | None. Without this option, registration is not possible. |
 | `--query-timeout <sec>` | Query timeout | 60 |
@@ -89,15 +89,15 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 | Type | URI or name | Contents |
 |---|---|---|
-| Resource | `armarium://tables/{sql_name}/schema` | The schema of the table (JSON) |
-| Resource | `armarium://tables/{sql_name}/sample` | The first 20 rows (CSV text) |
+| Resource | `tabellica://tables/{sql_name}/schema` | The schema of the table (JSON) |
+| Resource | `tabellica://tables/{sql_name}/sample` | The first 20 rows (CSV text) |
 | Prompt | `analyze_table` | A template that gets statistics for each column of a table (count, number of NULLs, minimum, maximum, number of distinct values) and asks the agent to explain the patterns |
 
 ## 5. Safety
 
 - The SQL sandbox is the same as in the GUI ([ADR-0009](../adrs/0009-sql-sandbox.md)).
 - Only two tools write files: `save_table` (overwrites a registered file) and `export_result` (in the `--allow-dir` directories).
-- One tool deletes a file: `unregister_source`, and only for a scratch source or an extract. These files are in directories that Armarium owns ([04. Workspace](04-workspace.md), section 6), so this is outside `--allow-dir` by design.
+- One tool deletes a file: `unregister_source`, and only for a scratch source or an extract. These files are in directories that Tabellica owns ([04. Workspace](04-workspace.md), section 6), so this is outside `--allow-dir` by design.
 - The MCP server does not connect to remote databases. It reads extracts as local tables. They are read-only.
 - The MCP server has no tool that creates a scratch source. An agent that needs the whole result as a file uses `export_result`. (We can add a tool later if there is a need.)
 - The MCP server does not run the cleanup of the scratch directory. Only the GUI does.
@@ -108,5 +108,5 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 ## 6. Sharing the workspace
 
-- `armarium-mcp` reads `workspace.json` again at start and before each tool call, but only if the date of the last change is different. This makes registrations in the GUI available.
+- `tabellica-mcp` reads `workspace.json` again at start and before each tool call, but only if the date of the last change is different. This makes registrations in the GUI available.
 - `register_source` and `unregister_source` change `workspace.json`. The GUI detects this through file monitoring and updates the tree.

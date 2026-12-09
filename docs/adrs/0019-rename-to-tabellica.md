@@ -39,6 +39,7 @@ The product name, the crate names, the binary names, the repository, and the doc
 | Environment variables | `ARMARIUM_CONFIG_DIR`, `ARMARIUM_DATA_DIR`, `ARMARIUM_LOG`, `ARMARIUM_PROFILE` | `TABELLICA_…` with the same suffixes |
 | Workbook extension | `.armsql` | `.tabsql` |
 | Workbook header | `-- armarium workbook 1` | `-- tabellica workbook 1` |
+| Credential Manager service | `Armarium` | `Tabellica` |
 | Temporary files | `.<name>.armarium-<pid>-<n>.tmp` | `.<name>.tabellica-<pid>-<n>.tmp` |
 | GitHub repository | `a-miyashita/armarium` | `a-miyashita/tabellica` |
 
@@ -52,6 +53,7 @@ The first version with the new name is **0.4.0**.
   3. If the rename fails (for example, a file is open), log a warning and use the old directory for this run. Try again at the next start.
 - **Environment variables.** Read `TABELLICA_*` first. If it is not set, read `ARMARIUM_*` and log a warning that the name is deprecated. Remove the old names at 1.0.
 - **Workbooks.** Open both `.armsql` and `.tabsql` files, and accept both headers. When Tabellica saves a workbook, it keeps the header line that it read, so an old file stays the same except for the user's changes. A new workbook uses `.tabsql` and the new header. The "Open workbook" dialog shows both extensions.
+- **Passwords.** The Windows Credential Manager keeps the passwords of connections under the service name "Armarium". The new service name is "Tabellica". When Tabellica does not find a password under the new name, it reads the old entry, stores the password under the new name, and deletes the old entry. A delete removes both entries.
 - **Temporary files.** At start, the cleanup of leftover temporary files finds both the old and the new pattern.
 
 ### 3. Old crates on crates.io

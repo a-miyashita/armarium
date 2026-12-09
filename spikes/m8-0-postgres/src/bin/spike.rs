@@ -5,10 +5,10 @@
 //! Commands: extract, types, cancel, readonly, tls, params, authz, load.
 
 use anyhow::{bail, Result};
-use armarium_spike_pg::extract::{self, Mode, Request};
-use armarium_spike_pg::limit::{self, Plan};
-use armarium_spike_pg::pg::{self, ConnOpts, TlsMode};
-use armarium_spike_pg::{params, peak_rss_mib};
+use tabellica_spike_pg::extract::{self, Mode, Request};
+use tabellica_spike_pg::limit::{self, Plan};
+use tabellica_spike_pg::pg::{self, ConnOpts, TlsMode};
+use tabellica_spike_pg::{params, peak_rss_mib};
 use postgres::types::{ToSql, Type};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -138,8 +138,8 @@ fn cmd_types() -> Result<()> {
         if let Some(postgres::SimpleQueryMessage::Row(r)) = msgs.into_iter().find(|m| matches!(m, postgres::SimpleQueryMessage::Row(_))) {
             println!(
                 "TimeZone={tz}: {} | {}",
-                armarium_spike_pg::types::timestamptz(r.get(0).unwrap()),
-                armarium_spike_pg::types::timestamptz(r.get(1).unwrap())
+                tabellica_spike_pg::types::timestamptz(r.get(0).unwrap()),
+                tabellica_spike_pg::types::timestamptz(r.get(1).unwrap())
             );
         }
     }
@@ -326,7 +326,7 @@ fn cmd_authz() -> Result<()> {
 /// Item 6: can a local cell read the result of another cell by name, under the authorizer?
 #[cfg(feature = "core-authz")]
 fn cmd_authz() -> Result<()> {
-    use armarium_core::db::auth::Sandbox;
+    use tabellica_core::db::auth::Sandbox;
     use rusqlite::hooks::{AuthContext, Authorization};
     let conn = rusqlite::Connection::open_in_memory()?;
     conn.execute_batch(
@@ -368,7 +368,7 @@ fn cmd_authz() -> Result<()> {
             }
         );
     };
-    println!("\nwith the Sandbox of armarium-core:");
+    println!("\nwith the Sandbox of tabellica-core:");
     check("A. temp view `report` over __arm_res_7", "SELECT * FROM report", &["sales"], false);
     check("A'. temp view in the working set", "SELECT * FROM report", &["sales", "report"], false);
     check(

@@ -107,70 +107,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "armarium"
-version = "0.3.0"
-dependencies = [
- "armarium-core",
- "notify",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "armarium-core"
-version = "0.3.0"
-dependencies = [
- "bytes",
- "calamine",
- "chardetng",
- "chrono",
- "encoding_rs",
- "iana-time-zone",
- "keyring-core",
- "postgres",
- "regex",
- "rusqlite",
- "rust_xlsxwriter",
- "rustls",
- "serde",
- "serde_json",
- "sqlparser",
- "tempfile",
- "thiserror 2.0.21",
- "tokio-postgres-rustls",
- "tracing",
- "ts-rs",
- "unicode-normalization",
- "uuid",
- "webpki-roots",
- "windows-native-keyring-store",
- "windows-sys 0.61.2",
- "xxhash-rust",
-]
-
-[[package]]
-name = "armarium-mcp"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "armarium-core",
- "clap",
- "rmcp",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4046,6 +3982,70 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
+]
+
+[[package]]
+name = "tabellica"
+version = "0.3.0"
+dependencies = [
+ "notify",
+ "serde",
+ "serde_json",
+ "tabellica-core",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tabellica-core"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "calamine",
+ "chardetng",
+ "chrono",
+ "encoding_rs",
+ "iana-time-zone",
+ "keyring-core",
+ "postgres",
+ "regex",
+ "rusqlite",
+ "rust_xlsxwriter",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlparser",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio-postgres-rustls",
+ "tracing",
+ "ts-rs",
+ "unicode-normalization",
+ "uuid",
+ "webpki-roots",
+ "windows-native-keyring-store",
+ "windows-sys 0.61.2",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "tabellica-mcp"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tabellica-core",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

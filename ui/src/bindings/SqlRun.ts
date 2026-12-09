@@ -3,6 +3,6 @@ import type { SqlError } from "./SqlError";
 import type { StatementResult } from "./StatementResult";
 
 /**
- * The results of a run. Armarium stops at the first error.
+ * The results of a run. Tabellica stops at the first error.
  */
 export type SqlRun = { results: Array<StatementResult>, error: SqlError | null, };

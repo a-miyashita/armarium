@@ -1,6 +1,6 @@
 # ADRs (Architecture Decision Records)
 
-This directory records the design decisions of Armarium. For the format, see [ADR-0001](0001-record-architecture-decisions.md).
+This directory records the design decisions of Tabellica. For the format, see [ADR-0001](0001-record-architecture-decisions.md).
 
 | # | Title | Status |
 |---|---|---|

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Armarium",
+  "productName": "Tabellica",
   "version": "0.3.0",
-  "identifier": "app.armarium.desktop",
+  "identifier": "app.tabellica.desktop",
   "build": {
     "beforeDevCommand": {
       "script": "npm run dev",
@@ -20,7 +20,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Armarium",
+        "title": "Tabellica",
         "width": 1280,
         "height": 800,
         "minWidth": 640,
@@ -48,6 +48,9 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "wix": {
+        "upgradeCode": "9d94b814-200d-51d6-b139-11f347ac0a89"
       },
       "nsis": {
         "installMode": "currentUser"

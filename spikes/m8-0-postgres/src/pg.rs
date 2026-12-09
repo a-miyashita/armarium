@@ -43,7 +43,7 @@ pub struct ConnOpts {
     pub tls: TlsMode,
     /// Extra trusted CA certificates (PEM), for `verify-full` with a private CA.
     pub ca_file: Option<String>,
-    /// The session time zone (IANA name). Armarium uses the time zone of the PC.
+    /// The session time zone (IANA name). Tabellica uses the time zone of the PC.
     pub time_zone: String,
 }
 
@@ -78,7 +78,7 @@ pub fn connect(o: &ConnOpts) -> Result<Client> {
         .user(&o.user)
         .password(&o.password)
         .dbname(&o.dbname)
-        .application_name("Armarium")
+        .application_name("Tabellica")
         .connect_timeout(std::time::Duration::from_secs(10))
         .ssl_mode(match o.tls {
             TlsMode::Disable => SslMode::Disable,

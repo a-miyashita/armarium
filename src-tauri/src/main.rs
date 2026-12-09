@@ -1,15 +1,15 @@
-//! The Armarium desktop application (Tauri 2).
+//! The Tabellica desktop application (Tauri 2).
 //!
-//! The commands are thin adapters over `armarium-core` ([ADR-0004]).
+//! The commands are thin adapters over `tabellica-core` ([ADR-0004]).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
 mod watcher;
 
-use armarium_core::model::CoreEvent;
-use armarium_core::{Engine, EngineConfig, EventSink};
 use std::sync::Arc;
+use tabellica_core::model::CoreEvent;
+use tabellica_core::{Engine, EngineConfig, EventSink};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Sends core events to the WebView as `core-event`.
@@ -33,15 +33,23 @@ pub struct AppState {
     pub engine: Arc<Engine>,
 }
 
+/// Logs the notices about old names and moved directories (ADR-0019).
+fn log_notices() {
+    for n in tabellica_core::fsutil::take_notices() {
+        tracing::warn!("{n}");
+    }
+}
+
 fn init_logs() -> Option<tracing_appender::non_blocking::WorkerGuard> {
-    let dir = armarium_core::fsutil::local_data_dir().join("logs");
-    let filter = tracing_subscriber::EnvFilter::try_from_env("ARMARIUM_LOG")
-        .unwrap_or_else(|_| "info".into());
+    let dir = tabellica_core::fsutil::local_data_dir().join("logs");
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_env(tabellica_core::fsutil::env_name("LOG"))
+            .unwrap_or_else(|_| "info".into());
     match std::fs::create_dir_all(&dir) {
         Ok(()) => {
             let appender = tracing_appender::rolling::Builder::new()
                 .rotation(tracing_appender::rolling::Rotation::DAILY)
-                .filename_prefix("armarium")
+                .filename_prefix("tabellica")
                 .filename_suffix("log")
                 .max_log_files(14)
                 .build(&dir)
@@ -119,6 +127,7 @@ fn main() {
                 watcher: trigger.clone(),
             });
             let engine = Arc::new(Engine::new(EngineConfig::default(), sink)?);
+            log_notices();
             watcher::start(engine.clone(), trigger);
             start_scratch_tasks(engine.clone());
             start_workbook_tasks(engine.clone());
@@ -187,7 +196,7 @@ fn main() {
             commands::mcp_info,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building the Armarium application")
+        .expect("error while building the Tabellica application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {

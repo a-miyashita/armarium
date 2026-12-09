@@ -6,7 +6,7 @@ import type { LoadState } from "./LoadState";
  */
 export type TableInfo = { id: number, sourceId: string, sheet: string | null, sqlName: string, hidden: boolean, load: LoadState, 
 /**
- * Another program changed the file after Armarium read it.
+ * Another program changed the file after Tabellica read it.
  */
 externallyModified: boolean, readOnly: boolean, 
 /**

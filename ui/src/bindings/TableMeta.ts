@@ -8,7 +8,7 @@ import type { ExtractMeta } from "./ExtractMeta";
  */
 export type TableMeta = { id: number, sqlName: string, columns: Array<ColumnSchema>, rowCount: number, dirty: boolean, readOnly: boolean, 
 /**
- * The table belongs to a scratch source (Armarium saves it by itself).
+ * The table belongs to a scratch source (Tabellica saves it by itself).
  */
 scratch: boolean, 
 /**

@@ -253,7 +253,7 @@ export function showInfo(text: string, action?: { label: string; run: () => void
 }
 
 /**
- * True if the user must save the table. Armarium saves a scratch table by itself,
+ * True if the user must save the table. Tabellica saves a scratch table by itself,
  * so it counts as unsaved only if the automatic save failed (04. Workspace, section 6.4).
  */
 export function needsSave(sources: SourceInfo[], meta: TableMeta | undefined): boolean {

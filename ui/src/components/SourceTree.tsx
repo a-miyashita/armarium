@@ -33,7 +33,7 @@ function formatSize(n: number | null): string {
 function statusIcon(src: SourceInfo, t: TableInfo): string {
   if (!src.exists || t.load.state === "error" || t.autoSaveFailed) return "⚠";
   if (t.externallyModified) return "↻";
-  // Armarium saves a scratch table by itself, so it never shows "●" (unless that fails, see above).
+  // Tabellica saves a scratch table by itself, so it never shows "●" (unless that fails, see above).
   if (!src.scratch && t.load.state === "loaded" && t.load.dirty) return "●";
   return "";
 }
@@ -171,7 +171,7 @@ export function SourceTree() {
     const scratchRows = (s: SourceInfo) => {
       const tb = s.tables[0];
       if (!tb) return;
-      // Armarium owns the file of a scratch source (04. Workspace, section 6).
+      // Tabellica owns the file of a scratch source (04. Workspace, section 6).
       const menu = () => [
         ...fileItems(tb),
         { label: t("tree.saveAs"), action: () => void saveTableAs(tb.id) },

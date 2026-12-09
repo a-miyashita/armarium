@@ -4,7 +4,7 @@ Instructions for AI coding agents (and human contributors) in this repository.
 
 ## Project
 
-Armarium is a Windows desktop editor for tabular data (CSV, TSV, Excel) with SQL and an MCP server.
+Tabellica is a Windows desktop editor for tabular data (CSV, TSV, Excel) with SQL and an MCP server.
 The stack is Rust, Tauri 2, and SQLite.
 
 - Specifications: [docs/specs/](docs/specs/README.md)

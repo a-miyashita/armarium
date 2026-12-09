@@ -1,10 +1,9 @@
 //! Monitoring of registered files (04. Workspace, section 3).
 //!
-//! Armarium watches the parent directory of each registered file one time, and the
+//! Tabellica watches the parent directory of each registered file one time, and the
 //! directory of `workspace.json`. After a change (debounced), the engine checks the
 //! fingerprints of loaded tables and reads `workspace.json` again if necessary.
 
-use armarium_core::Engine;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -12,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tabellica_core::Engine;
 
 enum Msg {
     FileEvent,
@@ -72,7 +72,7 @@ pub fn start(engine: Arc<Engine>, trigger: Trigger) {
     let (tx, rx) = channel::<Msg>();
     *trigger.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
     std::thread::Builder::new()
-        .name("armarium-watcher".into())
+        .name("tabellica-watcher".into())
         .spawn(move || {
             let tx2 = tx.clone();
             let mut watcher: RecommendedWatcher =

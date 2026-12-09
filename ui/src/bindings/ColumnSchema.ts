@@ -4,7 +4,7 @@ import type { TypeSource } from "./TypeSource";
 
 export type ColumnSchema = { 
 /**
- * The header text in the file. Armarium writes it when it saves the file.
+ * The header text in the file. Tabellica writes it when it saves the file.
  */
 displayName: string, 
 /**

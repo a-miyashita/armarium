@@ -5,7 +5,7 @@
 
 ## 1. Overview
 
-Armarium can connect to remote databases. The first remote type is PostgreSQL. The focus is **extraction**:
+Tabellica can connect to remote databases. The first remote type is PostgreSQL. The focus is **extraction**:
 the user runs a SELECT on a remote database, keeps the result as an **extract**, and combines extracts with
 local files in local SQL. Editing remote data is not in the first version.
 
@@ -41,13 +41,15 @@ The spike M8-0 checked the open points of this document. See
 | Default row limit | For consoles of this connection (default: 1,000; section 6) |
 
 - "+ Connection" on the toolbar opens the connection dialog. It has "Test connection".
-- The password is stored in the Windows Credential Manager (`keyring` crate), with the connection ID as the
-  key. It is never in `workspace.json` and never in a log.
+- The password is stored in the Windows Credential Manager (`keyring` crate), with the service name
+  `Tabellica` and the connection ID as the key. It is never in `workspace.json` and never in a log.
+  Passwords that Armarium stored under the service name `Armarium` move to the new name when Tabellica
+  first reads them ([ADR-0019](../adrs/0019-rename-to-tabellica.md)).
 - SSH tunnels, other authentication methods (for example, IAM), and other remote types come later.
 
 ### 3.2 Persistence
 
-`workspace.json` gets a new list, `connections`. The schema version becomes 2, because an older Armarium cannot
+`workspace.json` gets a new list, `connections`. The schema version becomes 2, because an older Tabellica cannot
 read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persistence.md), amendment of 2026-12-07).
 
 ```json
@@ -75,25 +77,25 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
 - Client: the `postgres` crate with rustls (`tokio-postgres-rustls`). TLS modes as in libpq: `prefer` and
   `require` do not check the certificate; `verify-full` checks the chain and the host name. A connection can
   name an extra CA file (PEM) for a private CA.
-- Armarium opens each remote session with these startup options:
+- Tabellica opens each remote session with these startup options:
 
   | Option | Value | Why |
   |---|---|---|
   | `default_transaction_read_only` | `on` | Read-only from the first statement |
-  | `application_name` | `Armarium` | The server administrator can see the client |
+  | `application_name` | `Tabellica` | The server administrator can see the client |
   | `DateStyle` | `ISO` | Same date text on every server |
   | `IntervalStyle` | `postgres` | Same interval text on every server |
   | `bytea_output` | `hex` | `\x…` text |
   | `extra_float_digits` | `3` | Exact text of float values: the shortest exact text on PostgreSQL 12 and later, 17 digits on older servers |
   | `TimeZone` | The time zone of the PC (IANA name), or the connection setting | Text of `timestamptz` (section 5.3) |
 
-- Armarium runs user SQL only as a query: `BEGIN READ ONLY`, then `DECLARE __arm_cursor NO SCROLL CURSOR FOR
+- Tabellica runs user SQL only as a query: `BEGIN READ ONLY`, then `DECLARE __arm_cursor NO SCROLL CURSOR FOR
   <sql>`, then `FETCH FORWARD 10000` until the end or the limit, then `ROLLBACK`. It never runs user SQL
   directly in the session, because direct SQL could run `SET default_transaction_read_only = off`.
 - A statement that tries to write fails on the server (`cannot execute … in a read-only transaction`), or
-  the cursor refuses it (a statement that is not a query, a data-modifying `WITH`). Armarium shows the
+  the cursor refuses it (a statement that is not a query, a data-modifying `WITH`). Tabellica shows the
   server error.
-- Armarium keeps one session for each connection while a console or a workbook uses it, and closes it after
+- Tabellica keeps one session for each connection while a console or a workbook uses it, and closes it after
   5 minutes without use.
 - Cancel does two things: it sends a cancel request to the server (PostgreSQL: `CancelRequest`), and it
   stops the fetch loop before the next batch. The old extract stays (section 5.2).
@@ -111,7 +113,7 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
 - "Extract to" is the name of the extract. The default is `<connection>_extract_N`. Running the console again
   with the same name **replaces** that extract. A new name makes a new extract.
 - "Row limit": the limit for this console (section 6). Choices: the connection default, 10,000, "All rows".
-- More than one statement in the text: Armarium runs only the statement at the cursor, or the selected text.
+- More than one statement in the text: Tabellica runs only the statement at the cursor, or the selected text.
   One run makes one extract.
 - After the run, the console shows a message ("Extracted 48,213 rows into `orders_2026` · 1.8 s"), a preview of
   the first rows, "Open as table", and "Use in Local console" (inserts the name at the cursor of the last
@@ -136,22 +138,22 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
 
 - An extract has an SQL name, by the rules of [ADR-0010](../adrs/0010-sql-naming.md). Files, scratch sources,
   and extracts share one namespace.
-- If the name is used by a file or a scratch source, or by an extract with another owner, Armarium refuses it.
+- If the name is used by a file or a scratch source, or by an extract with another owner, Tabellica refuses it.
   The user chooses another name.
 
 ### 5.2 Storage
 
-- Each extract is one SQLite file: `%LOCALAPPDATA%\Armarium\extracts\<workspaceId>\<extractId>-<generation>.db`.
+- Each extract is one SQLite file: `%LOCALAPPDATA%\Tabellica\extracts\<workspaceId>\<extractId>-<generation>.db`.
   The generation is a number that grows with each fetch.
 - The file has the data table and a metadata table (provenance and the original type of each column).
-- Armarium never overwrites the file of an extract. Each fetch writes a file with a new generation, and then
-  Armarium changes the path in `workspace.json`. This change is the atomic replacement. If the fetch fails or the
-  user cancels it, Armarium deletes the new file, and the old extract stays.
-- Reason: on Windows, a file that SQLite has open cannot be replaced or deleted. Armarium can detach a file on its
+- Tabellica never overwrites the file of an extract. Each fetch writes a file with a new generation, and then
+  Tabellica changes the path in `workspace.json`. This change is the atomic replacement. If the fetch fails or the
+  user cancels it, Tabellica deletes the new file, and the old extract stays.
+- Reason: on Windows, a file that SQLite has open cannot be replaced or deleted. Tabellica can detach a file on its
   own connections, but not in another process. The MCP server can have the same extract attached.
 - After the path changes, each process attaches the new file before its next read of the extract, and detaches the
   old file. A query that runs at that time finishes with the old file. Open grids then read the new data.
-- Armarium deletes the old file when no process uses it. If the delete fails, the cleanup at the next start of the
+- Tabellica deletes the old file when no process uses it. If the delete fails, the cleanup at the next start of the
   GUI deletes the files in the directory that no source uses. The cleanup does not touch a file that a running
   fetch writes.
 - The fetch thread sends batches of 10,000 rows through a bounded channel to a writer thread. The writer
@@ -162,9 +164,9 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
   (a console, a peek, or a workbook ID). The provenance is in the extract file.
 - Local SQL reads an extract through a read-only `ATTACH` of its file (open question 7). The data table in the
   file has the SQL name of the extract, so SQL uses the name without a schema. "Rename" renames the table in
-  the file too. If the two names are different (for example, after a crash), Armarium renames the table in the file
+  the file too. If the two names are different (for example, after a crash), Tabellica renames the table in the file
   when it reads the extract.
-- Armarium attaches extracts on demand. Before a statement runs, it attaches the extracts that the statement
+- Tabellica attaches extracts on demand. Before a statement runs, it attaches the extracts that the statement
   reads, and it detaches extracts that were not used recently when it needs a free slot. A
   statement can read at most 10 extracts: the default `SQLITE_MAX_ATTACHED` of the bundled SQLite. A build
   flag cannot raise this limit, because `cargo install` ([ADR-0015](../adrs/0015-cargo-install-distribution.md)) does
@@ -173,7 +175,7 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
 
 ### 5.3 Types
 
-Armarium maps the PostgreSQL type of each column to an SQLite storage class and a logical type. It keeps the
+Tabellica maps the PostgreSQL type of each column to an SQLite storage class and a logical type. It keeps the
 original type name in the metadata, and the table tab shows it in the column header. The input is the
 PostgreSQL text output of each value, with the session options of section 3.3.
 
@@ -193,7 +195,7 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 | Other types (`interval`, `inet`, `time`, `money`, …) | TEXT (the PostgreSQL text output) | Text | `1 day 02:03:04` |
 
 - NULL stays NULL.
-- The date and time text uses a space between the date and the time, as the other sources of Armarium do.
+- The date and time text uses a space between the date and the time, as the other sources of Tabellica do.
   SQLite date functions read it, with the offset (`datetime('2026-03-08 18:30:00+09:00')` →
   `2026-03-08 09:30:00`).
 - In a time zone with daylight saving time, the text order of `timestamptz` values is wrong for one hour
@@ -214,11 +216,11 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 |---|---|
 | Open (click in the tree) | A table tab, read-only. The top of the tab shows the provenance. |
 | Refresh | Run the same SQL with the same parameter values again, and replace the extract. |
-| Open source console | Open the console (or the workbook) that owns the extract. If the console is closed, Armarium opens it again with the SQL, the name, and the row limit of the extract. |
+| Open source console | Open the console (or the workbook) that owns the extract. If the console is closed, Tabellica opens it again with the SQL, the name, and the row limit of the extract. |
 | Duplicate as scratch | Make an editable scratch source with the same rows ([04. Workspace](04-workspace.md), section 6). |
 | Export… | As for other tables. |
 | Rename | Change the SQL name. For a workbook extract, the directive of its cell changes too. The SQL of other cells does not change. |
-| Delete extract | Remove it from the workspace and delete its file. Armarium asks the user to confirm. |
+| Delete extract | Remove it from the workspace and delete its file. Tabellica asks the user to confirm. |
 
 - Grid edits and DML on an extract are refused. The message points to "Duplicate as scratch".
 
@@ -229,10 +231,10 @@ PostgreSQL text output of each value, with the session options of section 3.3.
   rows. Totals and joins with this extract can be wrong." with "Extract all rows" and "Count rows on
   <connection>".
 - "Extract all rows" runs the SQL again without its top-level `LIMIT` and without a row limit, and replaces the
-  extract. An `OFFSET` stays. Armarium keeps the new SQL text in the provenance.
+  extract. An `OFFSET` stays. Tabellica keeps the new SQL text in the provenance.
 - "Count rows on <connection>" runs `SELECT count(*)` over the SQL without its top-level `LIMIT`. It does not change
   the extract.
-- If Armarium cannot parse the SQL, it does not guess: both operations fail, and the message points to the source
+- If Tabellica cannot parse the SQL, it does not guess: both operations fail, and the message points to the source
   console.
 - A local result that reads a truncated extract shows the same warning above the result.
 
@@ -252,12 +254,12 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 | Local (console or workbook cell) | 1,000,000 rows in a result |
 
 - If the SQL has a top-level `LIMIT` (or `FETCH FIRST … ONLY`), that value wins. `FETCH FIRST … WITH TIES` can
-  return more rows than its count, so Armarium treats it as a limit that is not a number (see below).
-- Armarium reads remote rows from a cursor and stops after the limit. It reads one more row to know whether the
+  return more rows than its count, so Tabellica treats it as a limit that is not a number (see below).
+- Tabellica reads remote rows from a cursor and stops after the limit. It reads one more row to know whether the
   result is complete. It does not rewrite the SQL.
 - When the SQL has its own `LIMIT` and the result has exactly that many rows, the extract is also marked
   truncated, because more rows can exist.
-- Armarium finds the top-level limit with sqlparser-rs (PostgreSQL dialect):
+- Tabellica finds the top-level limit with sqlparser-rs (PostgreSQL dialect):
   - A limit in a subquery, a CTE, or a parenthesized branch of a set operation is not top-level.
     `… UNION ALL … LIMIT 5` has a top-level limit. `(SELECT … LIMIT 5)` alone also has one.
   - `LIMIT ALL` and `LIMIT NULL` mean no limit.
@@ -273,7 +275,7 @@ PostgreSQL text output of each value, with the session options of section 3.3.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ Armarium  [+ Add file] [+ Connection] [New console ▾]           Search…    │
+│ Tabellica  [+ Add file] [+ Connection] [New console ▾]           Search…    │
 ├────────────────────────┬───────────────────────────────────────────────────┤
 │ LOCAL                  │ Tabs: [● Local · 1] [● pg-prod · 1]               │
 │ ▾ Files                │       [▦ orders_2026] [monthly_report]            │
@@ -343,7 +345,7 @@ These images come from the design discussion (2026-12-06). They show the intent,
 | 2 | `bytea` | **Decided (M8-0)**: TEXT with hex (`\x…`), from `bytea_output = hex`. |
 | 3 | Time zone of `timestamptz` text | **Decided (M8-0)**: the session `TimeZone` is the time zone of the PC; a connection setting can change it (for example, to `UTC`). The text has the offset. In time zones with DST, text order is wrong for one hour around the change (section 5.3). On Windows, M8-2 maps the Windows time zone ID to an IANA name. |
 | 4 | Very large extracts (tens of millions of rows) | **Measured (M8-0)**: 10 million rows in 16.8 s at 85 MiB peak memory (section 5.2). The file is about 1 GB. Progress shows the number of rows. |
-| 5 | Cache of the remote schema for the tree and for completion | **Decided (2026-12-06)**: Armarium reads the schemas and tables of a connection when the user expands it in the tree. "Refresh schema" in the context menu of the connection reads them again. The cache is in memory only; it is not saved. |
+| 5 | Cache of the remote schema for the tree and for completion | **Decided (2026-12-06)**: Tabellica reads the schemas and tables of a connection when the user expands it in the tree. "Refresh schema" in the context menu of the connection reads them again. The cache is in memory only; it is not saved. |
 | 6 | PostgreSQL client crate (`postgres` / `tokio-postgres`, TLS library) | **Decided (M8-0)**: `postgres` (synchronous), `tokio-postgres-rustls`, rustls with the `ring` provider (builds without cmake or NASM). rustls marks `ring` as deprecated (no post-quantum key exchange): check `aws-lc-rs` on the Windows CI in M8-2. Text format through `DECLARE CURSOR` and `FETCH` (section 3.3). |
 | 7 | How local SQL reads an extract: copy into the session database, or `ATTACH` the extract file | **Decided (2026-12-06)**: read-only `ATTACH` (section 5.2). M8-0, 10 million rows: copy 8.7 s and double disk use; `ATTACH` 0.1 ms with the same query speed. The sandbox changes are in the amendment of 2026-12-06 of [ADR-0009](../adrs/0009-sql-sandbox.md). |
 | 8 | Grid display of REAL values (`0.30000000000000004`) | **Decided (2026-12-06)**: the grid shows at most 15 significant digits (`0.3`). The cell editor, copy, export, and MCP keep the full text. This applies to all sources, not only extracts ([03. UI](03-ui.md), section 3.2). The shortest exact text (Ryu, Dragonbox) does not help: it is `0.30000000000000004` too. |
