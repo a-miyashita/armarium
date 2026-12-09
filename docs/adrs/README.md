@@ -22,6 +22,8 @@ This directory records the design decisions of Armarium. For the format, see [AD
 | [0016](0016-installers-and-code-signing.md) | Distribute an unsigned MSI and `cargo install` for now | Accepted |
 | [0017](0017-remote-sources-through-extracts.md) | Connect to remote databases, and use their data only through extracts | Accepted |
 | [0018](0018-workbooks.md) | Keep repeatable extract-and-combine jobs in workbook files | Accepted |
+| [0019](0019-rename-to-tabellica.md) | Rename the project from Armarium to Tabellica | Proposed |
+| [0020](0020-microsoft-store-msix.md) | Distribute through the Microsoft Store as an MSIX package | Proposed |
 
 ## Status values
 

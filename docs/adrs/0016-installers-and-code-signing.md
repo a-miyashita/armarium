@@ -37,3 +37,9 @@ ADR-0015 lets users install Armarium with `cargo install`. This needs a Rust too
 - `cargo install` has no signature problem, but it needs Rust and LLVM.
 - The Linux files and the NSIS installer have no support promise, so the README does not say they are an official way to install.
 - To start signing later, choose a signing method, add a signing step to `release.yml`, and write a new ADR that supersedes this one.
+
+## Amendments
+
+### 2026-12-10: Microsoft Store
+
+[ADR-0020](0020-microsoft-store-msix.md) adds an MSIX package for the Microsoft Store. The Store signs it, so Store users get no SmartScreen warning. The unsigned MSI and the other files of this ADR stay as they are.
