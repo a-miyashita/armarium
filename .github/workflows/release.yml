@@ -106,6 +106,19 @@ jobs:
           path: out/windows/*
           if-no-files-found: error
 
+      # The MSIX package for the Microsoft Store (ADR-0020). It is not signed, and it is not a file of
+      # the GitHub Release: the maintainer uploads it to Partner Center, and the Store signs it.
+      # The script makes nothing until src-tauri/msix/identity.json has the product identity.
+      - name: Make the MSIX package
+        shell: pwsh
+        run: scripts/make-msix.ps1 -OutDir out/msix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabellica-msix
+          path: out/msix/*
+          if-no-files-found: ignore
+
   build-linux:
     name: Build packages (Linux)
     needs: verify

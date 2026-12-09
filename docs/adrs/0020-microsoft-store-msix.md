@@ -26,14 +26,14 @@ Facts about Tabellica that affect packaging:
 
 ### 1. Add an MSIX package for the Store
 
-- The release workflow makes an unsigned `.msix` file from the release build, with `makeappx.exe` from the Windows SDK (it is on the `windows-latest` runner). We write the `AppxManifest.xml` ourselves and keep it in `src-tauri/msix/`.
+- The release workflow makes an unsigned `.msix` file from the release build with `scripts/make-msix.ps1`, which runs `makeappx.exe` from the Windows SDK (it is on the `windows-latest` runner). We write the `AppxManifest.xml` ourselves and keep it in `src-tauri/msix/`. The product identity from Partner Center is in `src-tauri/msix/identity.json`. While it is empty, the script makes no package and the workflow continues.
 - The package contains `tabellica.exe`, `tabellica-mcp.exe`, the visual assets (logos made from `src-tauri/icons`), and `THIRD-PARTY-NOTICES.txt`.
-- The workflow attaches the `.msix` file to the draft GitHub Release as a build artifact. The maintainer uploads it to Partner Center. The Store signs it. We do not offer the unsigned `.msix` for download, because Windows does not install an unsigned MSIX.
+- The workflow keeps the `.msix` file as a workflow artifact (`tabellica-msix`), not as a file of the GitHub Release. The maintainer downloads it and uploads it to Partner Center. The Store signs it. We do not offer the unsigned `.msix` for download, because Windows does not install an unsigned MSIX.
 - To test a package before submission, the maintainer signs a local copy with a self-signed test certificate. The test certificate is never published.
 
 ### 2. Manifest
 
-- `Identity`: `Name` and `Publisher` are the values that Partner Center gives under "Product identity". `Version` is the crate version with a fourth part `0` (the Store requires `0` there), for example `0.4.0.0`. The `verify` job of the release workflow checks it.
+- `Identity`: `Name` and `Publisher` are the values that Partner Center gives under "Product identity". `Version` is the version in `tauri.conf.json` with a fourth part `0` (the Store requires `0` there), for example `0.4.0.0`. The script makes it, so it cannot differ from the crate version.
 - Target `Windows.Desktop`, minimum version 10.0.17763.0 (Windows 10, version 1809), which is the minimum of WebView2.
 - Capability `runFullTrust`. Tabellica is a normal desktop application, and it reads and writes files that the user chooses.
 - Two `Application` elements, each with an **App Execution Alias**:
@@ -63,6 +63,7 @@ These are not known for certain. Check them with a test package. If one fails, a
 - **File system virtualization.** In a packaged desktop application, Windows can redirect writes to `%APPDATA%` and `%LOCALAPPDATA%` to a private location of the package. Check that the application and `tabellica-mcp` (started through its alias by an MCP client) use the same `workspace.json` and extracts. If they do not, put the directories in a place that is not virtualized, or turn virtualization off for them in the manifest.
 - **Migration from Armarium.** ADR-0019 renames the old directories at start. Check what a packaged application sees: the real old directories, or nothing. If it sees nothing, users who move from the MSI to the Store start with an empty workspace, and the release notes must tell them how to move it.
 - **WebView2.** Check that the application starts on a clean Windows 10 machine where WebView2 is installed only by Edge. If it is not reliable, add the WebView2 runtime as a dependency in the manifest, or start the WebView2 bootstrapper from the application.
+- **Standard input and output through the alias.** Check that an MCP client can start `tabellica-mcp` through its alias and talk to it over stdio. If not, mark the application as a console application (`desktop4:Subsystem="console"`).
 - **Files in the user's folders.** Check that open, save, and the file monitor (workbooks, ADR-0018) work for files outside the package.
 
 ### 5. Store listing
