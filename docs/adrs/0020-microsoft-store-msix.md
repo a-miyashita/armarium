@@ -28,6 +28,7 @@ Facts about Tabellica that affect packaging:
 
 - The release workflow makes an unsigned `.msix` file from the release build with `scripts/make-msix.ps1`, which runs `makeappx.exe` from the Windows SDK (it is on the `windows-latest` runner). We write the `AppxManifest.xml` ourselves and keep it in `src-tauri/msix/`. The product identity from Partner Center is in `src-tauri/msix/identity.json`. While it is empty, the script makes no package and the workflow continues.
 - The package contains `tabellica.exe`, `tabellica-mcp.exe`, the visual assets (logos made from `src-tauri/icons`), and `THIRD-PARTY-NOTICES.txt`.
+- Both executables link the C runtime statically. A test in Windows Sandbox on 2026-12-12 showed that `tabellica-mcp.exe` did not start without `VCRUNTIME140.dll`, which a clean Windows does not have.
 - The workflow keeps the `.msix` file as a workflow artifact (`tabellica-msix`), not as a file of the GitHub Release. The maintainer downloads it and uploads it to Partner Center. The Store signs it. We do not offer the unsigned `.msix` for download, because Windows does not install an unsigned MSIX.
 - To test a package before submission, the maintainer signs a local copy with a self-signed test certificate. The test certificate is never published.
 
