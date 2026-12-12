@@ -37,14 +37,10 @@ Facts about Tabellica that affect packaging:
 - `Identity`: `Name` and `Publisher` are the values that Partner Center gives under "Product identity". `Version` is the version in `tauri.conf.json` with a fourth part `0` (the Store requires `0` there), for example `0.4.0.0`. The script makes it, so it cannot differ from the crate version.
 - Target `Windows.Desktop`, minimum version 10.0.17763.0 (Windows 10, version 1809), which is the minimum of WebView2.
 - Capability `runFullTrust`. Tabellica is a normal desktop application, and it reads and writes files that the user chooses.
-- Two `Application` elements, each with an **App Execution Alias**:
-
-  | Application | Executable | Alias | Start menu |
-  |---|---|---|---|
-  | `Tabellica` | `tabellica.exe` | `tabellica.exe` | Yes |
-  | `TabellicaMcp` | `tabellica-mcp.exe` | `tabellica-mcp.exe` | No (`AppListEntry="none"`) |
-
-  Windows puts aliases in `%LOCALAPPDATA%\Microsoft\WindowsApps`, which is in `PATH`. So an MCP configuration can use the command `tabellica-mcp` with no path, and it continues to work after a Store update.
+- One `Application` element (`Tabellica`, in the Start menu) with one **App Execution Alias**: `tabellica-mcp.exe`, which starts `tabellica-mcp.exe`.
+  - Windows puts aliases in `%LOCALAPPDATA%\Microsoft\WindowsApps`, which is in `PATH`. So an MCP configuration can use the command `tabellica-mcp` with no path, and it continues to work after a Store update.
+  - The MCP server is not a second `Application`. It needs `AppListEntry="none"`, and Partner Center refused such a "headless" app on 2026-12-12.
+  - An `Application` can declare only one alias extension (Windows refused two on 2026-12-12). So the GUI has no alias. Users start it from the Start menu.
 
 ### 3. MCP configuration
 

@@ -46,24 +46,9 @@
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="tabellica.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="tabellica.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
-      </Extensions>
-    </Application>
-
-    <!-- The MCP server. MCP clients start it with the command `tabellica-mcp` (the alias). -->
-    <Application Id="TabellicaMcp" Executable="tabellica-mcp.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements
-        DisplayName="Tabellica MCP server"
-        Description="The MCP server of Tabellica (stdio)"
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
-      <Extensions>
+        <!-- The MCP server. MCP clients start it with the command `tabellica-mcp` (the alias). It is not
+             a separate Application: the Store refuses an app without a Start menu entry (a "headless"
+             app). An Application can declare only one alias extension, so the GUI has no alias. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="tabellica-mcp.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="tabellica-mcp.exe" />
