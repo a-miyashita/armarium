@@ -3,6 +3,7 @@ node_modules/
 /ui/dist
 /src-tauri/dist
 /src-tauri/gen/schemas
+*.tabellica-*.tmp
 *.armarium-*.tmp
 /src-tauri/binaries
 /src-tauri/THIRD-PARTY-NOTICES.txt

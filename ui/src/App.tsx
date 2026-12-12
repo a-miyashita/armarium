@@ -34,8 +34,8 @@ function Toolbar({ onSettings, onExport }: { onSettings: () => void; onExport: (
 
   useEffect(() => {
     const onFind = () => searchRef.current?.focus();
-    window.addEventListener("armarium:find", onFind);
-    return () => window.removeEventListener("armarium:find", onFind);
+    window.addEventListener("tabellica:find", onFind);
+    return () => window.removeEventListener("tabellica:find", onFind);
   }, []);
 
   return (
@@ -307,7 +307,7 @@ export function App() {
   useEffect(() => {
     const win = getCurrentWindow();
     const un = win.onCloseRequested(async (event) => {
-      // Armarium saves the scratch tables first. A table that failed stays in the list.
+      // Tabellica saves the scratch tables first. A table that failed stays in the list.
       await api.flushScratch().catch(() => []);
       const dirty = await api.dirtyTables().catch(() => []);
       const unsent = await flushAllEdits();
@@ -375,7 +375,7 @@ export function App() {
         void addFiles();
       } else if (key === "f") {
         e.preventDefault();
-        window.dispatchEvent(new Event("armarium:find"));
+        window.dispatchEvent(new Event("tabellica:find"));
       } else if (!inEditor && key === "z" && !e.shiftKey) {
         e.preventDefault();
         void undo();

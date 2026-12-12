@@ -36,7 +36,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "armarium-core"
+name = "tabellica-core"
 version = "0.2.0"
 dependencies = [
  "calamine",
@@ -58,11 +58,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "armarium-spike-pg"
+name = "tabellica-spike-pg"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "armarium-core",
+ "tabellica-core",
  "chrono",
  "postgres",
  "rusqlite",

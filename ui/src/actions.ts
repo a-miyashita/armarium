@@ -26,7 +26,7 @@ import { isWorkbook, openWorkbookFile } from "./workbooks";
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
 const FILE_FILTERS = [
-  { name: "CSV, TSV, Excel", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods", "armsql"] },
+  { name: "CSV, TSV, Excel", extensions: ["csv", "tsv", "tab", "txt", "xlsx", "xlsm", "xls", "xlsb", "ods", "tabsql", "armsql"] },
   { name: "All files", extensions: ["*"] },
 ];
 
@@ -266,7 +266,7 @@ export async function saveTableAs(tableId = activeTable()): Promise<boolean> {
   const base = found ? found.source.path.replace(/\.[^.\\/]+$/, "") : "table";
   let defaultPath = isExcel ? `${base}_${found?.table.sheet ?? "sheet"}.xlsx` : found?.source.path;
   if (isScratch && found) {
-    // A scratch file is in a folder that Armarium owns. The dialog starts in the Documents folder.
+    // A scratch file is in a folder that Tabellica owns. The dialog starts in the Documents folder.
     try {
       defaultPath = await join(await documentDir(), `${found.table.sqlName}.csv`);
     } catch {
@@ -330,7 +330,7 @@ export async function unregisterSource(sourceId: string) {
   const src = useStore.getState().sources.find((s) => s.id === sourceId);
   if (!src) return;
   if (src.scratch || src.extract) {
-    // Armarium owns the file of a scratch source and of an extract, and deletes it.
+    // Tabellica owns the file of a scratch source and of an extract, and deletes it.
     const r = await ask({
       title: t(src.extract ? "extract.delete" : "tree.deleteScratch"),
       body: t(src.extract ? "extract.confirmDelete" : "dialog.confirmDeleteScratch", { name: src.tables[0]?.sqlName ?? src.fileName }),
@@ -446,7 +446,7 @@ export async function saveResultAsScratch(resultId: number) {
   }
 }
 
-/** Closes a tab. Armarium saves a scratch table first. */
+/** Closes a tab. Tabellica saves a scratch table first. */
 export async function closeTableTab(tableId: number) {
   const found = findTable(useStore.getState().sources, tableId);
   if (found?.source.scratch) {

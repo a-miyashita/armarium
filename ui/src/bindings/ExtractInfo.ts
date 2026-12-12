@@ -7,6 +7,6 @@ import type { Provenance } from "./Provenance";
  */
 export type ExtractInfo = { owner: ExtractOwner | null, 
 /**
- * `null` if Armarium cannot read the file.
+ * `null` if Tabellica cannot read the file.
  */
 provenance: Provenance | null, };

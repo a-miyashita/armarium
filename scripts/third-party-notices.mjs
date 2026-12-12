@@ -28,7 +28,7 @@ function cargoPackages() {
   const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
   // Follow only the normal dependencies. Build tools and test tools are not in the installers.
   const seen = new Set();
-  const todo = meta.packages.filter((p) => ["armarium", "armarium-mcp"].includes(p.name) && p.source === null).map((p) => p.id);
+  const todo = meta.packages.filter((p) => ["tabellica", "tabellica-mcp"].includes(p.name) && p.source === null).map((p) => p.id);
   while (todo.length) {
     const id = todo.pop();
     if (seen.has(id)) continue;
@@ -72,12 +72,12 @@ for (const p of all) for (const text of p.texts) byText.set(text, [...(byText.ge
 
 const line = "=".repeat(80);
 const out = [
-  "THIRD-PARTY NOTICES FOR ARMARIUM",
+  "THIRD-PARTY NOTICES FOR TABELLICA",
   "",
-  "Armarium contains the libraries in this list. Their source code is available at the given addresses.",
-  "Armarium also contains SQLite, which is in the public domain (https://www.sqlite.org/copyright.html).",
+  "Tabellica contains the libraries in this list. Their source code is available at the given addresses.",
+  "Tabellica also contains SQLite, which is in the public domain (https://www.sqlite.org/copyright.html).",
   "The license texts come after the list. A library without its own license file uses the standard text of its license.",
-  "Armarium itself has the MIT license.",
+  "Tabellica itself has the MIT license.",
   "",
   ...all.map((p) => `${p.name}\n    License: ${p.license}${p.authors ? `\n    Authors: ${p.authors}` : ""}\n    ${p.url}`),
 ];

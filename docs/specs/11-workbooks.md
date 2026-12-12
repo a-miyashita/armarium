@@ -14,18 +14,22 @@ Workbooks use the connections, extracts, and row limits of [10. Remote sources a
 
 | Term | Meaning |
 |---|---|
-| Workbook | A `.armsql` file with parameters and cells. |
+| Workbook | A `.tabsql` file with parameters and cells. |
 | Cell | One step of a workbook: a remote cell, a local cell, or an output cell. |
 | Parameter | A named value (`:month_start`) that cells use. The workbook declares it with a type and a default value. |
 | Workbook result | The result of a local cell. Later cells and output cells of the same workbook can use it by name. |
 
 ## 3. File format
 
-A workbook is a UTF-8 text file with the extension `.armsql`. It is SQL with comment directives, so any SQL
+A workbook is a UTF-8 text file with the extension `.tabsql`. It is SQL with comment directives, so any SQL
 editor can open it.
 
+Workbooks that Armarium (the old name of Tabellica) made have the extension `.armsql` and the header
+`-- armarium workbook 1`. Tabellica opens them, and keeps the old header when it writes the file
+([ADR-0019](../adrs/0019-rename-to-tabellica.md)). New workbooks always use `.tabsql`.
+
 ```sql
--- armarium workbook 1
+-- tabellica workbook 1
 -- @param month_start date = 2026-11-01
 -- @param month_end   date = 2026-12-01
 -- @param month       text = 2026-11
@@ -50,7 +54,7 @@ GROUP BY 1 ORDER BY 1;
 
 | Directive | Syntax | Meaning |
 |---|---|---|
-| Header | `-- armarium workbook 1` | The first line. The number is the format version. |
+| Header | `-- tabellica workbook 1` | The first line. The number is the format version. |
 | Parameter | `-- @param <name> <type> = <default>` | `<type>` is `text`, `date`, or `integer`. |
 | Remote cell | `-- @cell <connection> -> <extract> [limit=<n>]` | Runs on the connection. Makes or replaces the extract. No row limit unless `limit=` is given. |
 | Local cell | `-- @cell local -> <name>` | Runs in SQLite. Makes a workbook result. |
@@ -58,7 +62,7 @@ GROUP BY 1 ORDER BY 1;
 
 - The SQL of a cell is the text from the line after its directive to the next directive or the end of the file.
   A cell has one statement.
-- Other comments and blank lines are kept when Armarium writes the file.
+- Other comments and blank lines are kept when Tabellica writes the file.
 - Comments directly above a directive, after a blank line, belong to that directive. They move with its cell, and
   they are not in the SQL of the cell above.
 - A directive that is not valid (for example, `-- @cell x`) stays in the file. The tab shows its line and the
@@ -71,9 +75,9 @@ GROUP BY 1 ORDER BY 1;
 ## 4. Parameters
 
 - SQL uses a parameter as `:name`. A name is a letter or `_`, then letters, digits, or `_` (non-ASCII letters
-  are allowed). Armarium sends the values as bind variables:
+  are allowed). Tabellica sends the values as bind variables:
   - SQLite supports `:name` directly.
-  - For PostgreSQL, Armarium changes `:name` to `$1`, `$2`, … The same name gets the same number. A small lexer
+  - For PostgreSQL, Tabellica changes `:name` to `$1`, `$2`, … The same name gets the same number. A small lexer
     skips:
     - string literals `'…'` (with `''`), escape strings `E'…'` (with `\'`), and `U&'…'`
     - dollar-quoted strings `$$…$$` and `$tag$…$tag$`
@@ -92,7 +96,7 @@ GROUP BY 1 ORDER BY 1;
     text`). Declare the parameter as `integer`, or write a cast (`:p::int`).
 - If a cell uses a parameter that is not declared, the run stops before the first cell, with an error that names
   the parameter and the cell.
-- `LIMIT :n` in a remote cell: Armarium knows the value of `:n` when the cell runs, so it treats the SQL like
+- `LIMIT :n` in a remote cell: Tabellica knows the value of `:n` when the cell runs, so it treats the SQL like
   `LIMIT <value>` (spec 10, section 6). When the result has exactly that many rows, the extract is marked
   truncated. When the cell also sets `limit=<n>`, the smaller value applies.
 - The parameter bar shows the values. Changing a value in the bar changes the default in the file. (A later
@@ -102,7 +106,7 @@ GROUP BY 1 ORDER BY 1;
 
 - "Run all" runs the cells from top to bottom. It stops at the first error. "■ Stop" cancels the running cell.
   The cells after it do not run.
-- Before the first cell, Armarium checks all cells that will run: parameters, connections, names, and empty SQL.
+- Before the first cell, Tabellica checks all cells that will run: parameters, connections, names, and empty SQL.
   If a check fails, no cell runs.
 - Cells that run use the text at the start of the run. The user can edit the workbook during a run.
 - "▶" on a cell runs only that cell. It uses the current extracts and workbook results.
@@ -119,7 +123,7 @@ GROUP BY 1 ORDER BY 1;
   consoles cannot see them. To keep one, use an output cell or "Save as scratch".
 - A local cell reads a workbook result by its name (`FROM report`). Implementation (checked in M8-0):
   - The result is an internal result table (`__arm_res_N`).
-  - Just before a local cell of the workbook runs, Armarium creates a temporary view for each result
+  - Just before a local cell of the workbook runs, Tabellica creates a temporary view for each result
     above the cell (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_N`). It drops the views after the cell.
   - The SQLite authorizer reports a read through a view with the view name as the accessor. The sandbox allows
     a read of `__arm_res_N` only through these views, and it allows no writes to them (the read-only set of
@@ -136,7 +140,7 @@ GROUP BY 1 ORDER BY 1;
 | Workbook | A registered workbook, or "New workbook…" |
 | Position | "After [n] <name>", or "At the end" |
 | Extract name | The default is the current "Extract to" name. |
-| Literals that match workbook parameters | Check boxes such as `'2026-11-01'` → `:month_start`. Armarium finds the literals that are equal to a parameter value. |
+| Literals that match workbook parameters | Check boxes such as `'2026-11-01'` → `:month_start`. Tabellica finds the literals that are equal to a parameter value. |
 
 - After "Add cell", the extract moves to the workbook (the workbook is the new owner). The console keeps its text.
 
@@ -144,11 +148,11 @@ GROUP BY 1 ORDER BY 1;
 
 - The workspace keeps a list of the registered workbooks (`"workbooks": [{ "id": "…", "path": "…" }]` in
   `workspace.json`). The tree shows them in the **WORKBOOKS** group. "+ Open workbook…" registers a file.
-- Armarium saves the workbook file when the user changes a cell or a parameter (as for scratch sources: 2 seconds
+- Tabellica saves the workbook file when the user changes a cell or a parameter (as for scratch sources: 2 seconds
   after the last change, and when the tab closes).
-- Armarium monitors the file. If another program (for example, an AI agent or Git) changes it, Armarium reloads
+- Tabellica monitors the file. If another program (for example, an AI agent or Git) changes it, Tabellica reloads
   it when there are no unsaved changes. If there are, the tab asks the user: use the file, or keep the changes and
-  overwrite the file. Armarium does not save the workbook until the user decides.
+  overwrite the file. Tabellica does not save the workbook until the user decides.
 - If the file is missing, the next save writes it again.
 - Extracts that a workbook makes belong to the workbook. Unregistering the workbook asks whether to delete its
   extracts too. Extracts that stay have no owner. They can be refreshed with their last parameter values.
@@ -164,7 +168,7 @@ GROUP BY 1 ORDER BY 1;
 │ Parameters :month_start [2026-11-01] :month_end [2026-12-01]               │
 │            :month [2026-11]                                                │
 ├────────────────────────────────────────────────────────────────────────────┤
-│ [■ Stop] Running 2 of 4 · 0:07       Saved · monthly_report.armsql         │
+│ [■ Stop] Running 2 of 4 · 0:07       Saved · monthly_report.tabsql         │
 ├────────────────────────────────────────────────────────────────────────────┤
 │ [1] pg-prod → orders_2026   ✓ 48,213 rows · 1.8 s           no limit [▶]   │
 │     SELECT … WHERE ordered_at >= :month_start AND …;                       │
@@ -182,7 +186,7 @@ GROUP BY 1 ORDER BY 1;
 - "Edit…" next to the parameters adds, renames, and deletes parameters. It does not change the SQL of the cells.
 - Ctrl+Enter in a cell runs that cell. Ctrl+S saves the file now.
 - A cell shows its result grid under the SQL when the user expands it.
-- "Edit as text" shows the whole `.armsql` text in one editor.
+- "Edit as text" shows the whole `.tabsql` text in one editor.
 
 ### 8.2 Wireframes
 
@@ -195,7 +199,7 @@ GROUP BY 1 ORDER BY 1;
 
 - Not in the first version. Later: `list_workbooks`, and `run_workbook` with parameter values, for the
   connections that the MCP options allow ([10. Remote sources and extracts](10-remote-sources-and-extracts.md), section 8).
-- An agent can already edit a `.armsql` file as text. Armarium reloads it (section 7).
+- An agent can already edit a `.tabsql` file as text. Tabellica reloads it (section 7).
 
 ## 10. Open questions
 

@@ -68,7 +68,7 @@ pub struct Plan {
     /// Keep at most this many rows. `None`: all rows.
     pub keep: Option<u64>,
     /// The SQL has its own limit: the server stops, and `rows == keep` means "truncated".
-    /// Otherwise Armarium reads `keep + 1` rows, and a row after `keep` means "truncated".
+    /// Otherwise Tabellica reads `keep + 1` rows, and a row after `keep` means "truncated".
     pub sql_limit: bool,
 }
 

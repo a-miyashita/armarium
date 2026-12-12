@@ -16,7 +16,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const config = mcp?.command
-    ? JSON.stringify({ mcpServers: { armarium: { command: mcp.command, args: [] } } }, null, 2)
+    ? JSON.stringify({ mcpServers: { tabellica: { command: mcp.command, args: [] } } }, null, 2)
     : null;
 
   return (

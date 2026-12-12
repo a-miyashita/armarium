@@ -4,14 +4,14 @@
 //! does not wait for long operations.
 
 use crate::AppState;
-use armarium_core::engine::{AddSourceResult, CompletionTable};
-use armarium_core::error::ErrorPayload;
-use armarium_core::model::*;
-use armarium_core::secrets::Secret;
-use armarium_core::sql::{SqlOptions, SqlRun, LOCAL_ROW_LIMIT};
-use armarium_core::{CoreError, Engine};
 use serde::Serialize;
 use std::path::PathBuf;
+use tabellica_core::engine::{AddSourceResult, CompletionTable};
+use tabellica_core::error::ErrorPayload;
+use tabellica_core::model::*;
+use tabellica_core::secrets::Secret;
+use tabellica_core::sql::{SqlOptions, SqlRun, LOCAL_ROW_LIMIT};
+use tabellica_core::{CoreError, Engine};
 use tauri::State;
 
 type CmdResult<T> = Result<T, ErrorPayload>;
@@ -468,7 +468,7 @@ pub async fn edit_workbook(
     blocking(&state, move |e| e.edit_workbook(&workbook_id, edit)).await
 }
 
-/// Decides a conflict with another program: keep the text of Armarium, or take the text of the file.
+/// Decides a conflict with another program: keep the text of Tabellica, or take the text of the file.
 #[tauri::command]
 pub async fn resolve_workbook(
     state: State<'_, AppState>,
@@ -539,7 +539,7 @@ pub fn show_in_explorer(path: String) -> CmdResult<()> {
 }
 
 fn ui_state_path() -> PathBuf {
-    armarium_core::fsutil::config_dir().join("ui-state.json")
+    tabellica_core::fsutil::config_dir().join("ui-state.json")
 }
 
 /// Reads `ui-state.json` (window state, open tabs, SQL text, history). The content
@@ -561,7 +561,7 @@ pub async fn save_ui_state(state: serde_json::Value) -> CmdResult<()> {
         }
         let text =
             serde_json::to_string_pretty(&state).map_err(|e| CoreError::Internal(e.to_string()))?;
-        armarium_core::fsutil::atomic_write(&path, |w| {
+        tabellica_core::fsutil::atomic_write(&path, |w| {
             use std::io::Write;
             w.write_all(text.as_bytes())?;
             Ok(())
@@ -575,7 +575,7 @@ pub async fn save_ui_state(state: serde_json::Value) -> CmdResult<()> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpInfo {
-    /// The path of `armarium-mcp` next to the application, if it exists.
+    /// The path of `tabellica-mcp` next to the application, if it exists.
     command: Option<String>,
     workspace: String,
 }
@@ -585,9 +585,9 @@ pub struct McpInfo {
 pub fn mcp_info(state: State<'_, AppState>) -> McpInfo {
     let exe = std::env::current_exe().ok().and_then(|p| {
         let name = if cfg!(windows) {
-            "armarium-mcp.exe"
+            "tabellica-mcp.exe"
         } else {
-            "armarium-mcp"
+            "tabellica-mcp"
         };
         let candidate = p.parent()?.join(name);
         candidate.exists().then(|| candidate.display().to_string())

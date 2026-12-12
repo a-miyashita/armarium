@@ -84,7 +84,7 @@ jobs:
       - name: Start PostgreSQL
         run: scripts/test-postgres.sh start
 
-      - name: Tests of armarium-core with PostgreSQL
+      - name: Tests of tabellica-core with PostgreSQL
         run: scripts/test-postgres.sh test
 
   frontend:

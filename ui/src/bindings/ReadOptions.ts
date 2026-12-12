@@ -2,7 +2,7 @@
 import type { LogicalType } from "./LogicalType";
 
 /**
- * Options that override the detection when Armarium reads a source.
+ * Options that override the detection when Tabellica reads a source.
  */
 export type ReadOptions = { encoding?: string | null, delimiter?: string | null, 
 /**

@@ -2,7 +2,7 @@ name: Release
 
 # Builds the Windows installers (NSIS, MSI) and the Linux packages (AppImage, deb).
 # - A push of a tag `v*` also creates a draft GitHub Release with the files and their SHA-256 checksums.
-# - A push of a tag `v*` also publishes the crates to crates.io (`cargo install armarium`)
+# - A push of a tag `v*` also publishes the crates to crates.io (`cargo install tabellica`)
 #   after the approval of the `release` environment, and then tests `cargo install` (ADR-0015).
 # The tag text is never put into a script through ${{ }}; it is passed with `env`.
 # - A manual run only uploads the files as a workflow artifact. The installers are not signed (ADR-0016).
@@ -40,14 +40,14 @@ jobs:
           meta="$(cargo metadata --no-deps --format-version 1)"
           # Without --no-deps, --locked fails when Cargo.lock needs an update.
           cargo metadata --locked --format-version 1 > /dev/null || { echo "::error::Cargo.lock is not up to date"; exit 1; }
-          version="$(jq -r '.packages[] | select(.name == "armarium") | .version' <<<"$meta")"
-          core_req="$(jq -r '.packages[] | select(.name == "armarium") | [.dependencies[] | select(.name == "armarium-core" and .kind == null)] | first | .req' <<<"$meta")"
-          mcp_req="$(jq -r '.packages[] | select(.name == "armarium-mcp") | [.dependencies[] | select(.name == "armarium-core" and .kind == null)] | first | .req' <<<"$meta")"
+          version="$(jq -r '.packages[] | select(.name == "tabellica") | .version' <<<"$meta")"
+          core_req="$(jq -r '.packages[] | select(.name == "tabellica") | [.dependencies[] | select(.name == "tabellica-core" and .kind == null)] | first | .req' <<<"$meta")"
+          mcp_req="$(jq -r '.packages[] | select(.name == "tabellica-mcp") | [.dependencies[] | select(.name == "tabellica-core" and .kind == null)] | first | .req' <<<"$meta")"
           tauri_version="$(jq -r .version src-tauri/tauri.conf.json)"
           fail=0
           [ "$TAG" = "v$version" ] || { echo "::error::The tag $TAG is not v$version (Cargo.toml)"; fail=1; }
-          [ "$core_req" = "^$version" ] || { echo "::error::armarium depends on armarium-core $core_req, not ^$version"; fail=1; }
-          [ "$mcp_req" = "^$version" ] || { echo "::error::armarium-mcp depends on armarium-core $mcp_req, not ^$version"; fail=1; }
+          [ "$core_req" = "^$version" ] || { echo "::error::tabellica depends on tabellica-core $core_req, not ^$version"; fail=1; }
+          [ "$mcp_req" = "^$version" ] || { echo "::error::tabellica-mcp depends on tabellica-core $mcp_req, not ^$version"; fail=1; }
           [ "$tauri_version" = "$version" ] || { echo "::error::tauri.conf.json has version $tauri_version, not $version"; fail=1; }
           git fetch origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tagged commit is not on main"; fail=1; }
@@ -82,14 +82,14 @@ jobs:
       - name: Collect the licenses of the libraries
         run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
 
-      - name: Build armarium-mcp
-        run: cargo build --release -p armarium-mcp
+      - name: Build tabellica-mcp
+        run: cargo build --release -p tabellica-mcp
 
-      - name: Copy armarium-mcp as a sidecar
+      - name: Copy tabellica-mcp as a sidecar
         shell: bash
         run: |
           mkdir -p src-tauri/binaries
-          cp target/release/armarium-mcp.exe src-tauri/binaries/armarium-mcp-x86_64-pc-windows-msvc.exe
+          cp target/release/tabellica-mcp.exe src-tauri/binaries/tabellica-mcp-x86_64-pc-windows-msvc.exe
 
       - name: Tauri build (installers)
         run: ui/node_modules/.bin/tauri build --config src-tauri/tauri.bundle.json
@@ -102,9 +102,22 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: armarium-windows
+          name: tabellica-windows
           path: out/windows/*
           if-no-files-found: error
+
+      # The MSIX package for the Microsoft Store (ADR-0020). It is not signed, and it is not a file of
+      # the GitHub Release: the maintainer uploads it to Partner Center, and the Store signs it.
+      # The script makes nothing until src-tauri/msix/identity.json has the product identity.
+      - name: Make the MSIX package
+        shell: pwsh
+        run: scripts/make-msix.ps1 -OutDir out/msix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabellica-msix
+          path: out/msix/*
+          if-no-files-found: ignore
 
   build-linux:
     name: Build packages (Linux)
@@ -140,14 +153,14 @@ jobs:
       - name: Collect the licenses of the libraries
         run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
 
-      - name: Build armarium-mcp
-        run: cargo build --release -p armarium-mcp
+      - name: Build tabellica-mcp
+        run: cargo build --release -p tabellica-mcp
 
-      - name: Copy armarium-mcp as a sidecar
+      - name: Copy tabellica-mcp as a sidecar
         run: |
           triple="$(rustc -vV | sed -n 's/^host: //p')"
           mkdir -p src-tauri/binaries
-          cp target/release/armarium-mcp "src-tauri/binaries/armarium-mcp-$triple"
+          cp target/release/tabellica-mcp "src-tauri/binaries/tabellica-mcp-$triple"
 
       - name: Tauri build (AppImage and deb)
         run: ui/node_modules/.bin/tauri build --bundles appimage,deb --config src-tauri/tauri.bundle.json
@@ -159,7 +172,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: armarium-linux
+          name: tabellica-linux
           path: out/linux/*
           if-no-files-found: error
 
@@ -173,12 +186,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: armarium-linux
+          name: tabellica-linux
           path: files
 
       - uses: actions/download-artifact@v4
         with:
-          name: armarium-windows
+          name: tabellica-windows
           path: files
 
       - name: Make the checksums
@@ -190,7 +203,7 @@ jobs:
       - name: Upload the files as one workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: armarium-release-files
+          name: tabellica-release-files
           path: files/*
           if-no-files-found: error
 
@@ -227,18 +240,18 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
-      # The package of `armarium` contains the built frontend (src-tauri/dist).
+      # The package of `tabellica` contains the built frontend (src-tauri/dist).
       - name: Build the frontend
         run: |
           npm ci --prefix ui
           npm --prefix ui run build
 
-      # `armarium` is published with --no-verify (see below), so check the package files here,
+      # `tabellica` is published with --no-verify (see below), so check the package files here,
       # before anything is published.
-      - name: Check the files of the armarium package
+      - name: Check the files of the tabellica package
         run: |
           set -euo pipefail
-          cargo package -p armarium --no-verify --allow-dirty --list > package-files.txt
+          cargo package -p tabellica --no-verify --allow-dirty --list > package-files.txt
           for f in dist/index.html icons/icon.ico icons/icon.png capabilities/default.json tauri.conf.json build.rs src/main.rs; do
             grep -qx "$f" package-files.txt || { echo "::error::$f is not in the package"; exit 1; }
           done
@@ -250,7 +263,7 @@ jobs:
 
       # Crates that are already on crates.io are skipped, so a re-run continues after a partial failure.
       # `cargo publish` waits until each crate is available in the index.
-      # --no-verify for armarium: the build script of Tauri writes src-tauri/gen, which fails the
+      # --no-verify for tabellica: the build script of Tauri writes src-tauri/gen, which fails the
       # verification step of `cargo publish`. The Windows build above compiles the same sources,
       # and the smoke job below installs the published crate.
       - name: Publish the crates
@@ -261,17 +274,17 @@ jobs:
           set -euo pipefail
           publish() {
             name="$1"; shift
-            code="$(curl -s -o /dev/null -w '%{http_code}' -A armarium-release "https://crates.io/api/v1/crates/$name/$VERSION")"
+            code="$(curl -s -o /dev/null -w '%{http_code}' -A tabellica-release "https://crates.io/api/v1/crates/$name/$VERSION")"
             if [ "$code" = 200 ]; then
               echo "$name $VERSION is already published; skipping"
             else
               cargo publish -p "$name" "$@"
             fi
           }
-          publish armarium-core
-          publish armarium-mcp
+          publish tabellica-core
+          publish tabellica-mcp
           # --allow-dirty: src-tauri/dist is ignored by git but is in the package (include).
-          publish armarium --no-verify --allow-dirty
+          publish tabellica --no-verify --allow-dirty
 
   smoke:
     name: Test cargo install (Windows)
@@ -286,8 +299,8 @@ jobs:
         run: |
           # The crates.io index can lag for a few minutes after a publish.
           for attempt in 1 2 3 4 5 6; do
-            if cargo install armarium armarium-mcp --version "$VERSION" --locked --root "$RUNNER_TEMP/armarium"; then
-              ls "$RUNNER_TEMP/armarium/bin"
+            if cargo install tabellica tabellica-mcp --version "$VERSION" --locked --root "$RUNNER_TEMP/tabellica"; then
+              ls "$RUNNER_TEMP/tabellica/bin"
               exit 0
             fi
             echo "install failed (attempt $attempt); retrying in 30 s"

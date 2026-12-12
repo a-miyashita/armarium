@@ -8,7 +8,7 @@
   [11. Workbooks](../../docs/specs/11-workbooks.md)
 
 This crate is throwaway code. It is not part of the Cargo workspace (it has its own `[workspace]` table), so it
-does not change the build, `Cargo.lock`, or CI. M8-2 and later tasks write the product code in `armarium-core`.
+does not change the build, `Cargo.lock`, or CI. M8-2 and later tasks write the product code in `tabellica-core`.
 ADR-0017 and ADR-0018 link to this directory as the record of the measurements, so keep it. Product code can
 copy parts of it (`limit.rs`, `params.rs`, `types.rs`) with their tests.
 
@@ -28,7 +28,7 @@ copy parts of it (`limit.rs`, `params.rs`, `types.rs`) with their tests.
 
 ```sh
 # PostgreSQL 17 with TLS (any local server works).
-docker run -d --name armarium-pg-spike -e POSTGRES_PASSWORD=... -p 127.0.0.1:55432:5432 postgres:17
+docker run -d --name tabellica-pg-spike -e POSTGRES_PASSWORD=... -p 127.0.0.1:55432:5432 postgres:17
 # Test data: see "Test data" below.
 
 cd spikes/m8-0-postgres
@@ -66,7 +66,7 @@ The `types` table has one row with each tricky type and one row of NULLs (see th
 
 | Question | Result |
 |---|---|
-| Crate | `postgres` 0.19 (the synchronous wrapper of `tokio-postgres` 0.7). It runs its own small tokio runtime inside the client, so `armarium-core` keeps a synchronous API and does not depend on tokio directly ([ADR-0004](../../docs/adrs/0004-cargo-workspace-layout.md)). |
+| Crate | `postgres` 0.19 (the synchronous wrapper of `tokio-postgres` 0.7). It runs its own small tokio runtime inside the client, so `tabellica-core` keeps a synchronous API and does not depend on tokio directly ([ADR-0004](../../docs/adrs/0004-cargo-workspace-layout.md)). |
 | TLS | `tokio-postgres-rustls` 0.14 with rustls 0.23 and the `ring` provider. `ring` builds without cmake or NASM. rustls marks `ring::default_provider()` as deprecated (no post-quantum key exchange); `aws-lc-rs` is the alternative. Check the build of each provider on the Windows CI in M8-2. |
 | Modes | `disable` → no TLS. `prefer` / `require` → TLS 1.3, no certificate check (as libpq). `verify-full` without the private CA → `invalid peer certificate: UnknownIssuer`. `verify-full` with the CA file → TLS 1.3, host name checked (DNS and IP SAN). |
 | Authentication | SCRAM-SHA-256 (the default of PostgreSQL 17) works. |
@@ -124,7 +124,7 @@ both give the shortest exact text, and on older servers only `3` gives an exact 
 | `SET default_transaction_read_only = off` | syntax error | **allowed** |
 | `SELECT … FOR UPDATE` (after the `SET` above) | cannot execute SELECT FOR UPDATE in a read-only transaction | **allowed** |
 
-- A read-only session is not enough alone: user SQL can turn it off with `SET`. Armarium must run user SQL
+- A read-only session is not enough alone: user SQL can turn it off with `SET`. Tabellica must run user SQL
   **only** through the cursor in a read-only transaction.
 - A read-only transaction does not stop every side effect. `pg_cancel_backend()`, `pg_notify()`, and
   `pg_advisory_lock()` run without an error. The documentation must recommend a database role with only
@@ -204,7 +204,7 @@ sqlparser 0.64 (PostgreSQL dialect), `cargo test --lib limit -- --nocapture`:
 - PostgreSQL forms that parse: 32 of 34 tested (casts, JSON operators, `DISTINCT ON`, `FILTER`,
   `WITHIN GROUP`, `GROUPING SETS`, `TABLESAMPLE`, `WITH ORDINALITY`, dollar quotes, `E''`, `U&''`, …).
   Not parsed: `BETWEEN SYMMETRIC`, `xmlelement(name …)`, and `TABLE t`.
-- When sqlparser cannot parse the SQL, Armarium applies the default limit. This is always safe: the result
+- When sqlparser cannot parse the SQL, Tabellica applies the default limit. This is always safe: the result
   is at most cut and marked truncated, never silently cut.
 
 ### 7. Workbook parameters
@@ -238,7 +238,7 @@ WHERE ordered_at >= $1 AND ordered_at < $2
 
 ### 8. Workbook results under the SQLite authorizer (spec 11, open question 1)
 
-`spike authz` uses the `Sandbox` of `armarium-core`.
+`spike authz` uses the `Sandbox` of `tabellica-core`.
 
 What the authorizer sees for `SELECT region, total FROM report`, where `report` is a temp view over the
 result table `__arm_res_7`:
@@ -265,9 +265,9 @@ Conclusion: it works with a small extension of the `Sandbox`:
 
 1. A **read-only set**: names that user SQL can read but not write (extracts, workbook results). Case C shows
    that extracts need this anyway.
-2. Reads through a view: allow `Read` of an internal result table when the accessor is a view that Armarium
+2. Reads through a view: allow `Read` of an internal result table when the accessor is a view that Tabellica
    made for the running workbook, and allow `Read` of that view in the `temp` database.
-3. Armarium creates the temp views of a workbook (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_7`)
+3. Tabellica creates the temp views of a workbook (`CREATE TEMP VIEW report AS SELECT * FROM __arm_res_7`)
    just before a local cell of that workbook runs, and drops them after. The worker runs one statement at a
    time, so other tabs never see them. A view in `temp` hides a table with the same name in `main`, so a
    result name must not be the name of a source (the shared namespace already forbids it).

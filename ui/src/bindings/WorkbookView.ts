@@ -21,6 +21,6 @@ version: number, params: Array<ParamValue>, cells: Array<WorkbookCell>, problems
  */
 dirty: boolean, saveError: string | null, 
 /**
- * Another program changed the file, and Armarium has changes too. The user must decide.
+ * Another program changed the file, and Tabellica has changes too. The user must decide.
  */
 conflict: boolean, running: WorkbookProgress | null, };

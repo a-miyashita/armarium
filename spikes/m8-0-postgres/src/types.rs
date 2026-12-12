@@ -15,7 +15,7 @@ pub enum Val {
     Text(String),
 }
 
-/// How Armarium converts one column.
+/// How Tabellica converts one column.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Conv {
     Bool,
@@ -29,7 +29,7 @@ pub enum Conv {
     Text,
 }
 
-/// The logical type of Armarium for a column (`model::LogicalType`).
+/// The logical type of Tabellica for a column (`model::LogicalType`).
 pub fn logical_type(ty: &Type) -> &'static str {
     match *ty {
         Type::BOOL => "boolean",

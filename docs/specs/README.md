@@ -1,8 +1,8 @@
-# Armarium specifications
+# Tabellica specifications
 
-Armarium is a viewer and editor for tabular data (CSV, TSV, and Excel) on Windows.
+Tabellica is a viewer and editor for tabular data (CSV, TSV, and Excel) on Windows.
 You can aggregate and transform the data with SQL.
-The goal is that AI agents can also use Armarium as an MCP server.
+The goal is that AI agents can also use Tabellica as an MCP server.
 
 ## Documents
 
@@ -12,13 +12,13 @@ The goal is that AI agents can also use Armarium as an MCP server.
 | 02 | [Architecture](02-architecture.md) | Components, processes, and data flow |
 | 03 | [UI](03-ui.md) | Screen layout, the two panes, and user operations |
 | 04 | [Workspace](04-workspace.md) | How to register and unregister sources, the tree, and persistence |
-| 05 | [File formats](05-file-formats.md) | How Armarium reads and writes CSV, TSV, and Excel files |
+| 05 | [File formats](05-file-formats.md) | How Tabellica reads and writes CSV, TSV, and Excel files |
 | 06 | [Editing](06-editing.md) | The edit model, undo and redo, saving, and conflict detection |
-| 07 | [SQL](07-sql.md) | Supported SQL, table names, and how Armarium runs queries and shows results |
+| 07 | [SQL](07-sql.md) | Supported SQL, table names, and how Tabellica runs queries and shows results |
 | 08 | [MCP server](08-mcp-server.md) | MCP tools and operation modes |
 | 09 | [Roadmap](09-roadmap.md) | Milestones, tasks, and dependencies |
 | 10 | [Remote sources and extracts](10-remote-sources-and-extracts.md) | Connections to remote databases (PostgreSQL first), consoles, extracts, and row limits |
-| 11 | [Workbooks](11-workbooks.md) | Repeatable jobs in `.armsql` files: parameters, cells, and outputs |
+| 11 | [Workbooks](11-workbooks.md) | Repeatable jobs in `.tabsql` files: parameters, cells, and outputs |
 
 For the design decisions, see the [ADR index](../adrs/README.md).
 

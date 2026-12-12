@@ -5,7 +5,7 @@ import type { TableInfo } from "./TableInfo";
 
 export type SourceInfo = { id: string, path: string, fileName: string, kind: SourceKind, exists: boolean, 
 /**
- * Armarium owns the file (a scratch source).
+ * Tabellica owns the file (a scratch source).
  */
 scratch: boolean, size: number | null, modifiedMs: number | null, 
 /**

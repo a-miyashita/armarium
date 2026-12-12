@@ -15,7 +15,7 @@ encoding: string, bom: boolean, delimiter: string,
  */
 quote: string | null, escape: EscapeStyle, lineEnding: LineEnding, hasHeader: boolean, finalLineEnding: boolean, 
 /**
- * Rows at the start of the file before the header. Armarium keeps their text.
+ * Rows at the start of the file before the header. Tabellica keeps their text.
  */
 skippedLines: Array<string>, 
 /**

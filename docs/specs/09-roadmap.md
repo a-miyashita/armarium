@@ -18,11 +18,11 @@ M0 Foundation ──▶ M1 Viewer ──▶ M2 Edit and save ──▶ M3 SQL �
 | M2 | Edit and save | Cell edits, row and column operations, undo and redo, save with the original dialect, detection of external changes |
 | M3 | SQL | Run SELECT and DML statements, show and export results, sandbox |
 | M4 | Excel read | Sheets in the tree, read sheets, save as (new XLSX or CSV) |
-| M5 | MCP | `armarium-mcp` (stdio) gives the tools in [08. MCP server](08-mcp-server.md). |
+| M5 | MCP | `tabellica-mcp` (stdio) gives the tools in [08. MCP server](08-mcp-server.md). |
 | M6 | Extensions | Overwrite Excel files, GUI-attached MCP mode, automatic backup, Parquet support, and others |
 | M7 | Scratch sources | "Save as new source" is replaced by "Save as scratch". The user can save a SELECT result in one click, find it in the "Scratch" group, edit it, export it, and move it to a normal file with "Save as". |
 | M8 | Remote sources and extracts | The user registers a PostgreSQL connection, browses its schemas, runs SELECT in a remote console, and uses the extract in local SQL. See [10. Remote sources and extracts](10-remote-sources-and-extracts.md) and ADR-0017. |
-| M9 | Workbooks | The user runs a `.armsql` workbook with parameters, and its output cells write files. See [11. Workbooks](11-workbooks.md) and ADR-0018. |
+| M9 | Workbooks | The user runs a `.tabsql` workbook with parameters, and its output cells write files. See [11. Workbooks](11-workbooks.md) and ADR-0018. |
 
 M7 depends on M3 (results and export) and M2 (save). It does not depend on M5 or M6, and the order of M6 and M7 is free.
 
@@ -34,7 +34,7 @@ ADR-0017 and ADR-0018 were accepted on 2026-12-06. M8 depends on M3 and M7. M9 d
 
 | ID | Task | Depends on |
 |---|---|---|
-| M0-1 | Create the Cargo workspace (`armarium-core`, `armarium-mcp`, `src-tauri`). | - |
+| M0-1 | Create the Cargo workspace (`tabellica-core`, `tabellica-mcp`, `src-tauri`). | - |
 | M0-2 | Create React + TS + Vite in `ui/` and connect it to Tauri. Generate TypeScript types with `ts-rs`. | M0-1 |
 | M0-3 | Add `rusqlite` (features `bundled`, `session`, `hooks`, `functions`). Make sure that the SQLite version is 3.42 or later. | M0-1 |
 | M0-4 | GitHub Actions. CI for pull requests and `main`: `fmt`, `clippy`, and `cargo test` on `windows-latest`, frontend lint and test on `ubuntu-latest`. A release workflow builds the installer for a tag `v*` or a manual run. | M0-1, M0-2 |
@@ -98,11 +98,11 @@ ADR-0017 and ADR-0018 were accepted on 2026-12-06. M8 depends on M3 and M7. M9 d
 
 | ID | Task | Depends on |
 |---|---|---|
-| M5-1 | `armarium-mcp`: stdio server with rmcp, start options. | M3 |
+| M5-1 | `tabellica-mcp`: stdio server with rmcp, start options. | M3 |
 | M5-2 | Implement the tools (`list_sources` to `export_result`). | M5-1 |
 | M5-3 | Resources and prompts. | M5-1 |
 | M5-4 | Integration tests with MCP Inspector and Claude Desktop. | M5-2 |
-| M5-5 | Include `armarium-mcp.exe` in the installer. | M5-1 |
+| M5-5 | Include `tabellica-mcp.exe` in the installer. | M5-1 |
 
 ### M7 Scratch sources
 
@@ -110,7 +110,7 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 
 | ID | Task | Depends on |
 |---|---|---|
-| M7-1 | `workspace`: Add `workspaceId`, `nextScratchNumber`, and `scratch` to the schema (all optional, version stays 1). Keep unknown fields. Take the next number under the workspace lock. Provide the path of the scratch directory (`%LOCALAPPDATA%\Armarium\scratch\<workspaceId>\`). | M1-2 |
+| M7-1 | `workspace`: Add `workspaceId`, `nextScratchNumber`, and `scratch` to the schema (all optional, version stays 1). Keep unknown fields. Take the next number under the workspace lock. Provide the path of the scratch directory (`%LOCALAPPDATA%\Tabellica\scratch\<workspaceId>\`). | M1-2 |
 | M7-2 | `engine`: Replace `save_result_as_source` with `save_result_as_scratch`: take a number, write the result to a temporary file and replace it, register the source with `scratch: true`, delete the temporary file on cancel or error. Reuse the CSV export of M3-7. | M7-1, M3-7 |
 | M7-3 | `engine`: Automatic save of scratch tables (2 seconds after the last change, on tab close, on exit). On failure, treat the table as dirty. Stop the automatic save after `EXTERNAL_MODIFICATION`. | M7-2, M2-4 |
 | M7-4 | `engine`: "Save as" for a scratch source. Reuse `save_table_as` (CSV and TSV only), then clear `scratch` and delete the old file. Ignore a delete error. | M7-2 |
@@ -144,7 +144,7 @@ For the behavior, see [11. Workbooks](11-workbooks.md). M9 is implemented (2026-
 
 | ID | Task | Depends on |
 |---|---|---|
-| M9-1 | `workbook`: Parse and write the `.armsql` format. Keep comments and blank lines. | - |
+| M9-1 | `workbook`: Parse and write the `.tabsql` format. Keep comments and blank lines. | - |
 | M9-2 | `workbook`: Parameters and binding (`:name` for SQLite, `$n` for PostgreSQL, skip literals, comments, and `::`). | M9-1, M8-2 |
 | M9-3 | `workbook`: Run all, run one cell, stop, stale state, workbook results for local cells (temporary views while a cell of the workbook runs; `Sandbox` reads through those views only). | M9-2, M8-4 |
 | M9-4 | `workbook`: Output cells (CSV, TSV, XLSX, `{:name}` in paths, atomic replacement). | M9-3, M3-7 |
@@ -180,9 +180,9 @@ For the behavior, see [11. Workbooks](11-workbooks.md). M9 is implemented (2026-
 | M2 | Done | The round-trip test (M2-7) covers 15 files (encodings, delimiters, quotes, line endings). |
 | M3 | Done | SELECT, DML, `RETURNING`, results, export, history, cancel. |
 | M4 | Done | Sheets in the tree, formula cells are read-only, "Save as" to XLSX or CSV. |
-| M5 | Done except M5-4 | All tools, resources, and the prompt. M5-4 (tests with MCP Inspector and Claude Desktop) is manual. The installer includes `armarium-mcp` as a sidecar (CI). |
+| M5 | Done except M5-4 | All tools, resources, and the prompt. M5-4 (tests with MCP Inspector and Claude Desktop) is manual. The installer includes `tabellica-mcp` as a sidecar (CI). |
 | M6 | Not started | Not in 0.3.0 (decided 2026-12-08). |
-| M7 | Done | M7-1 to M7-10 are implemented and tested in `armarium-core` and `armarium-mcp`. The UI passes the type check. The maintainer checked the screens by hand (2026-11-02). |
+| M7 | Done | M7-1 to M7-10 are implemented and tested in `tabellica-core` and `tabellica-mcp`. The UI passes the type check. The maintainer checked the screens by hand (2026-11-02). |
 | M8 | Done | The maintainer checked the installer on Windows. |
 | M9 | Done | Checked in a browser with the core and PostgreSQL. |
 
