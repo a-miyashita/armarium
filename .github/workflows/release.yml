@@ -82,12 +82,20 @@ jobs:
       - name: Collect the licenses of the libraries
         run: node scripts/third-party-notices.mjs src-tauri/THIRD-PARTY-NOTICES.txt
 
+      # Link the C runtime statically: a clean Windows has no VCRUNTIME140.dll, and no package brings
+      # it. The Tauri build does the same for the application.
       - name: Build tabellica-mcp
         run: cargo build --release -p tabellica-mcp
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
 
       - name: Copy tabellica-mcp as a sidecar
         shell: bash
         run: |
+          if grep -qai 'vcruntime140' target/release/tabellica-mcp.exe; then
+            echo "::error::tabellica-mcp.exe needs VCRUNTIME140.dll"
+            exit 1
+          fi
           mkdir -p src-tauri/binaries
           cp target/release/tabellica-mcp.exe src-tauri/binaries/tabellica-mcp-x86_64-pc-windows-msvc.exe
 

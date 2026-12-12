@@ -56,6 +56,8 @@ The first version with the new name is **0.4.0**.
 - **Passwords.** The Windows Credential Manager keeps the passwords of connections under the service name "Armarium". The new service name is "Tabellica". When Tabellica does not find a password under the new name, it reads the old entry, stores the password under the new name, and deletes the old entry. A delete removes both entries.
 - **Temporary files.** At start, the cleanup of leftover temporary files finds both the old and the new pattern.
 
+After version 0.4.0, the directories on Windows are not in AppData. See [ADR-0020](0020-microsoft-store-msix.md), section 4.
+
 ### 3. Old crates on crates.io
 
 crates.io cannot rename a crate or delete a version.

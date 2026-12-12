@@ -143,7 +143,7 @@ read a source with `"kind": "extract"` ([ADR-0012](../adrs/0012-workspace-persis
 
 ### 5.2 Storage
 
-- Each extract is one SQLite file: `%LOCALAPPDATA%\Tabellica\extracts\<workspaceId>\<extractId>-<generation>.db`.
+- Each extract is one SQLite file: `%USERPROFILE%\.tabellica\data\extracts\<workspaceId>\<extractId>-<generation>.db`.
   The generation is a number that grows with each fetch.
 - The file has the data table and a metadata table (provenance and the original type of each column).
 - Tabellica never overwrites the file of an extract. Each fetch writes a file with a new generation, and then

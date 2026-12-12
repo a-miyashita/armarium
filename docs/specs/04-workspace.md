@@ -68,8 +68,10 @@ For details, see [ADR-0010](../adrs/0010-sql-naming.md).
 
 For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 
-- Location: `%APPDATA%\Tabellica\workspace.json`
-- At the first start after the rename from Armarium, Tabellica renames `%APPDATA%\Armarium` and `%LOCALAPPDATA%\Armarium` to the new names, and changes the paths in `workspace.json` that point into the old data directory ([ADR-0019](../adrs/0019-rename-to-tabellica.md)). An environment variable that sets a directory turns off the rename of that directory.
+- Location: `%USERPROFILE%\.tabellica\config\workspace.json`
+- On Linux, the directory is `~/.config/tabellica`, and the data directory is `~/.local/share/tabellica`.
+- On Windows, both directories are in `%USERPROFILE%\.tabellica`, not in AppData ([ADR-0020](../adrs/0020-microsoft-store-msix.md)).
+- At the first start, Tabellica renames the directories of an earlier version to the new names: `Tabellica` (0.4.0) or `Armarium` ([ADR-0019](../adrs/0019-rename-to-tabellica.md)) in `%APPDATA%` and `%LOCALAPPDATA%`. It also changes the paths in `workspace.json` that point into the old data directory. An environment variable that sets a directory turns off the rename of that directory.
 - Tabellica writes the file with atomic replacement. Both the GUI and the MCP server read and write the file. Thus, before each write, Tabellica reads the file again and merges the changes.
 
 ### 5.1 Schema (version 2)
@@ -145,7 +147,7 @@ For details, see [ADR-0012](../adrs/0012-workspace-persistence.md).
 
 ### 5.2 Window state
 
-- Tabellica saves the pane widths, the open tabs, the consoles (data source, text, extract name, row limit), and the query history in a separate file, `%APPDATA%\Tabellica\ui-state.json`. (The MCP server does not use this data, so it is in a separate file.)
+- Tabellica saves the pane widths, the open tabs, the consoles (data source, text, extract name, row limit), and the query history in a separate file, `%USERPROFILE%\.tabellica\config\ui-state.json`. (The MCP server does not use this data, so it is in a separate file.)
 
 ## 6. Scratch sources
 
@@ -161,7 +163,7 @@ A scratch source is a normal source in most ways. It has a table, an SQL name, u
 
 | Item | Rule |
 |---|---|
-| Directory | `%LOCALAPPDATA%\Tabellica\scratch\<workspaceId>\`. Tabellica creates it when needed. |
+| Directory | `%USERPROFILE%\.tabellica\data\scratch\<workspaceId>\`. Tabellica creates it when needed. |
 | File name | `scratch_NN.csv`. `NN` has at least two digits: `scratch_01`, `scratch_02`, … `scratch_99`, `scratch_100`. |
 | SQL name | The file name without the extension (`scratch_01`), by the normal rule of [ADR-0010](../adrs/0010-sql-naming.md). If the name is already used, Tabellica adds `_2`. |
 | Format | CSV, UTF-8 without BOM, comma, LF, with a header row. Tabellica quotes a field only when it needs to. |
@@ -216,4 +218,4 @@ If Tabellica cannot delete the old file, it ignores the error. The cleanup at th
 
 When the GUI starts, Tabellica looks at the scratch directory of the workspace. It deletes each file that matches `scratch_NN.csv` (or is an unfinished temporary file) and is not registered as a source. It does not touch files with other names. The MCP server does not run this cleanup.
 
-If a registered scratch file is missing, Tabellica shows `⚠` ([section 2.4](#24-when-tabellica-cannot-find-a-file)). This can happen when the user uses a roaming profile: `workspace.json` is in `%APPDATA%`, but the scratch directory is in `%LOCALAPPDATA%` and does not move to another PC. The user can delete such a source.
+If a registered scratch file is missing, Tabellica shows `⚠` ([section 2.4](#24-when-tabellica-cannot-find-a-file)). This can happen when the user copies `workspace.json` to another PC without the data directory. The user can delete such a source.

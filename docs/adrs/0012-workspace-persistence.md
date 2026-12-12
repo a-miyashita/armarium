@@ -62,3 +62,9 @@ Both the GUI and the MCP server (a different process) read and write this inform
 - Armarium reads version 1 files without a migration step, because all new fields are optional. It writes version 2
   at the next save.
 - Merge rule: `connections` merges for each connection (`id`), as `sources` does.
+
+### 2026-12-12: Directories on Windows
+
+- On Windows, `workspace.json` and `ui-state.json` are in `%USERPROFILE%\.tabellica\config`. Local data is in
+  `%USERPROFILE%\.tabellica\data`. The reason is in [ADR-0020](0020-microsoft-store-msix.md).
+- The workspace no longer moves with a Windows roaming profile.

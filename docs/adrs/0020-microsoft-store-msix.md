@@ -28,6 +28,7 @@ Facts about Tabellica that affect packaging:
 
 - The release workflow makes an unsigned `.msix` file from the release build with `scripts/make-msix.ps1`, which runs `makeappx.exe` from the Windows SDK (it is on the `windows-latest` runner). We write the `AppxManifest.xml` ourselves and keep it in `src-tauri/msix/`. The product identity from Partner Center is in `src-tauri/msix/identity.json`. While it is empty, the script makes no package and the workflow continues.
 - The package contains `tabellica.exe`, `tabellica-mcp.exe`, the visual assets (logos made from `src-tauri/icons`), and `THIRD-PARTY-NOTICES.txt`.
+- Both executables link the C runtime statically. A test in Windows Sandbox on 2026-12-12 showed that `tabellica-mcp.exe` did not start without `VCRUNTIME140.dll`, which a clean Windows does not have.
 - The workflow keeps the `.msix` file as a workflow artifact (`tabellica-msix`), not as a file of the GitHub Release. The maintainer downloads it and uploads it to Partner Center. The Store signs it. We do not offer the unsigned `.msix` for download, because Windows does not install an unsigned MSIX.
 - To test a package before submission, the maintainer signs a local copy with a self-signed test certificate. The test certificate is never published.
 
@@ -56,23 +57,30 @@ Facts about Tabellica that affect packaging:
 - The MSI and `cargo install` forms (a full path, or the Cargo bin directory) stay in the documentation as other cases.
 - The planned "Settings → MCP" button (spec 08) writes `tabellica-mcp` when the application runs from a package, and the full path otherwise.
 
-### 4. Things to check before the first submission
+### 4. Data directories
+
+Windows redirects the AppData writes of a packaged desktop application to a private directory of the package, and deletes that directory on uninstall. A test on 2026-12-12 showed this with version 0.4.0: the application moved `%APPDATA%\Armarium` and `%LOCALAPPDATA%\Armarium` into the private directory. So the user loses the data on uninstall, and the MSI and `cargo install` forms cannot see it.
+
+- On Windows, every form of installation uses `%USERPROFILE%\.tabellica\config` and `%USERPROFILE%\.tabellica\data`. Windows does not redirect these directories.
+- At start, Tabellica moves the old `Tabellica` (0.4.0) or `Armarium` directories from AppData.
+- Linux does not change.
+
+### 5. Things to check before the first submission
 
 These are not known for certain. Check them with a test package. If one fails, amend this ADR.
 
-- **File system virtualization.** In a packaged desktop application, Windows can redirect writes to `%APPDATA%` and `%LOCALAPPDATA%` to a private location of the package. Check that the application and `tabellica-mcp` (started through its alias by an MCP client) use the same `workspace.json` and extracts. If they do not, put the directories in a place that is not virtualized, or turn virtualization off for them in the manifest.
-- **Migration from Armarium.** ADR-0019 renames the old directories at start. Check what a packaged application sees: the real old directories, or nothing. If it sees nothing, users who move from the MSI to the Store start with an empty workspace, and the release notes must tell them how to move it.
+- **Data directories.** Check that a packaged application moves the old directories out of AppData, and that the application, `tabellica-mcp` (through its alias), and an unpackaged build use the same `workspace.json`.
 - **WebView2.** Check that the application starts on a clean Windows 10 machine where WebView2 is installed only by Edge. If it is not reliable, add the WebView2 runtime as a dependency in the manifest, or start the WebView2 bootstrapper from the application.
 - **Standard input and output through the alias.** Check that an MCP client can start `tabellica-mcp` through its alias and talk to it over stdio. If not, mark the application as a console application (`desktop4:Subsystem="console"`).
 - **Files in the user's folders.** Check that open, save, and the file monitor (workbooks, ADR-0018) work for files outside the package.
 
-### 5. Store listing
+### 6. Store listing
 
 - Category: Developer tools (or Productivity). Price: free.
 - A privacy policy page is required because the application can store connection details for remote databases (ADR-0017). The page is [docs/privacy-policy.md](../privacy-policy.md). Publish it with GitHub Pages, or give its GitHub URL. It says that Tabellica sends no data to us and has no telemetry.
 - Screenshots, a description, and the IARC age rating questionnaire are done by the maintainer in Partner Center.
 
-### 6. Other ways to install
+### 7. Other ways to install
 
 The MSI on GitHub Releases and `cargo install` stay (ADR-0016, ADR-0015). The MSI stays unsigned. The README lists the Store first.
 
@@ -80,6 +88,7 @@ The MSI on GitHub Releases and `cargo install` stay (ADR-0016, ADR-0015). The MS
 
 | Alternative | Evaluation |
 |---|---|
+| Keep the directories in AppData and turn off file system virtualization in the manifest | No code change. But it needs the restricted capability `unvirtualizedResources`, which Store certification can refuse, and it does not work before Windows 10 version 2004. |
 | Submit the existing MSI to the Store | No packaging work. But we must sign the MSI and its executables with a paid certificate, and the Store does not update an MSI app automatically. |
 | Use the MSIX Packaging Tool to convert the MSI | It works by hand, but it is hard to run in CI, and the result is less clear than a manifest that we keep in the repository. |
 | Wait for MSIX support in the Tauri bundler | No date is announced. The reserved name expires in three months. |

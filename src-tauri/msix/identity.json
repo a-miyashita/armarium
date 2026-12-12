@@ -1,6 +1,6 @@
 {
   "_comment": "Copy these values from Partner Center: Apps and games > Tabellica > Product identity (ADR-0020). Until they are set, the release workflow does not make the MSIX package.",
-  "name": "",
-  "publisher": "",
-  "publisherDisplayName": ""
+  "name": "384t.Tabellica",
+  "publisher": "CN=719689A6-3AFE-4865-92D9-173C3CD60DE0",
+  "publisherDisplayName": "384t"
 }

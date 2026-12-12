@@ -215,9 +215,42 @@ enum DirKind {
     Data,
 }
 
-/// The default directory of `kind` for the application `name` ("Tabellica" or "Armarium").
-fn default_dir(kind: DirKind, name: &str) -> PathBuf {
-    let lower = name.to_ascii_lowercase();
+/// The default directory of `kind`. On Windows it is `%USERPROFILE%\.tabellica\config` or `...\data`.
+/// It is not in AppData, because Windows redirects AppData of a packaged (Microsoft Store)
+/// application to a private directory, and deletes it on uninstall (ADR-0020).
+fn default_dir(kind: DirKind) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(h) = std::env::var_os("USERPROFILE") {
+            let sub = match kind {
+                DirKind::Config => "config",
+                DirKind::Data => "data",
+            };
+            return PathBuf::from(h).join(".tabellica").join(sub);
+        }
+    }
+    xdg_dir(kind, "tabellica")
+}
+
+/// The directory of `kind` by the XDG rules.
+fn xdg_dir(kind: DirKind, lower: &str) -> PathBuf {
+    let (xdg, home) = match kind {
+        DirKind::Config => ("XDG_CONFIG_HOME", &[".config"][..]),
+        DirKind::Data => ("XDG_DATA_HOME", &[".local", "share"][..]),
+    };
+    if let Some(d) = std::env::var_os(xdg) {
+        return PathBuf::from(d).join(lower);
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        let mut p = PathBuf::from(h);
+        p.extend(home);
+        return p.join(lower);
+    }
+    std::env::temp_dir().join(lower)
+}
+
+/// The directories that earlier versions used for `kind`, the newest first.
+fn old_dirs(kind: DirKind) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         let var = match kind {
@@ -225,25 +258,15 @@ fn default_dir(kind: DirKind, name: &str) -> PathBuf {
             DirKind::Data => "LOCALAPPDATA",
         };
         if let Some(d) = std::env::var_os(var) {
-            return PathBuf::from(d).join(name);
+            let d = PathBuf::from(d);
+            // 0.4.0, and then Armarium (0.3 and earlier).
+            return vec![d.join("Tabellica"), d.join("Armarium")];
         }
     }
-    let (xdg, home) = match kind {
-        DirKind::Config => ("XDG_CONFIG_HOME", &[".config"][..]),
-        DirKind::Data => ("XDG_DATA_HOME", &[".local", "share"][..]),
-    };
-    if let Some(d) = std::env::var_os(xdg) {
-        return PathBuf::from(d).join(&lower);
-    }
-    if let Some(h) = std::env::var_os("HOME") {
-        let mut p = PathBuf::from(h);
-        p.extend(home);
-        return p.join(&lower);
-    }
-    std::env::temp_dir().join(lower)
+    vec![xdg_dir(kind, "armarium")]
 }
 
-/// The directories after the move from the Armarium directories (ADR-0019, section 2).
+/// The directories after the move from the old directories (ADR-0019 and ADR-0020).
 struct DefaultDirs {
     config: PathBuf,
     data: PathBuf,
@@ -253,40 +276,37 @@ static DEFAULT_DIRS: std::sync::OnceLock<DefaultDirs> = std::sync::OnceLock::new
 
 fn default_dirs() -> &'static DefaultDirs {
     DEFAULT_DIRS.get_or_init(|| {
-        let pair = |kind| {
-            (
-                default_dir(kind, "Armarium"),
-                default_dir(kind, "Tabellica"),
-            )
-        };
-        let (old_config, new_config) = pair(DirKind::Config);
-        let (old_data, new_data) = pair(DirKind::Data);
+        let old_data = old_dirs(DirKind::Data);
+        let new_config = default_dir(DirKind::Config);
+        let new_data = default_dir(DirKind::Data);
         // An environment variable that sets a directory turns off the move of that directory.
         let config_set = env_var("CONFIG_DIR").is_some();
         let data_set = env_var("DATA_DIR").is_some();
         let config = if config_set {
             new_config
         } else {
-            move_dir(&old_config, new_config)
+            move_first(&old_dirs(DirKind::Config), new_config)
         };
         let data = if data_set {
             new_data.clone()
         } else {
-            move_dir(&old_data, new_data.clone())
+            move_first(&old_data, new_data.clone())
         };
-        // Paths into the old data directory are stale when it is gone: it moved in this run, or
+        // Paths into an old data directory are stale when it is gone: it moved in this run, or
         // in an earlier run that stopped before it changed the paths. Never change paths while the
         // old directory exists, because they are still valid then.
-        if !data_set && data == new_data && !old_data.exists() {
+        if !data_set && data == new_data {
             let ws = env_var("CONFIG_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| config.clone());
-            for file in ["workspace.json", "ui-state.json"] {
-                if let Err(e) = rewrite_paths(&ws.join(file), &old_data, &new_data) {
-                    notice(format!(
-                        "cannot change the paths in {}: {e}",
-                        ws.join(file).display()
-                    ));
+            for old in old_data.iter().filter(|d| !d.exists()) {
+                for file in ["workspace.json", "ui-state.json"] {
+                    if let Err(e) = rewrite_paths(&ws.join(file), old, &new_data) {
+                        notice(format!(
+                            "cannot change the paths in {}: {e}",
+                            ws.join(file).display()
+                        ));
+                    }
                 }
             }
         }
@@ -294,12 +314,23 @@ fn default_dirs() -> &'static DefaultDirs {
     })
 }
 
+/// Moves the first directory in `olds` that exists to `new`, if `new` does not exist.
+/// Returns the directory to use.
+fn move_first(olds: &[PathBuf], new: PathBuf) -> PathBuf {
+    match olds.iter().find(|d| d.is_dir()) {
+        Some(old) => move_dir(old, new),
+        None => new,
+    }
+}
+
 /// Renames `old` to `new` if only `old` exists. Returns the directory to use: `old` if the rename failed.
 fn move_dir(old: &Path, new: PathBuf) -> PathBuf {
     if new.exists() || !old.is_dir() {
         return new;
     }
-    match fs::rename(old, &new) {
+    // `.tabellica` does not exist before the first move into it.
+    let parent = new.parent().map_or(Ok(()), fs::create_dir_all);
+    match parent.and_then(|()| fs::rename(old, &new)) {
         Ok(()) => {
             notice(format!("moved {} to {}", old.display(), new.display()));
             new
@@ -368,8 +399,8 @@ fn replace_path_prefix(value: &mut serde_json::Value, old: &str, new: &str) -> b
     }
 }
 
-/// The default directory for application data (`%APPDATA%\Tabellica`).
-/// At the first call, it moves the directory of Armarium if it exists (ADR-0019).
+/// The default directory for application data (`%USERPROFILE%\.tabellica\config` on Windows).
+/// At the first call, it moves the directory of an earlier version if it exists.
 pub fn config_dir() -> PathBuf {
     if let Some(d) = env_var("CONFIG_DIR") {
         return PathBuf::from(d);
@@ -377,8 +408,8 @@ pub fn config_dir() -> PathBuf {
     default_dirs().config.clone()
 }
 
-/// The default directory for local data (`%LOCALAPPDATA%\Tabellica`).
-/// At the first call, it moves the directory of Armarium if it exists (ADR-0019).
+/// The default directory for local data (`%USERPROFILE%\.tabellica\data` on Windows).
+/// At the first call, it moves the directory of an earlier version if it exists.
 pub fn local_data_dir() -> PathBuf {
     if let Some(d) = env_var("DATA_DIR") {
         return PathBuf::from(d);
@@ -420,6 +451,21 @@ mod tests {
         let new = dir.path().join("Tabellica");
         assert_eq!(move_dir(&dir.path().join("Armarium"), new.clone()), new);
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn moves_the_newest_old_directory_into_a_new_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let olds = [dir.path().join("Tabellica"), dir.path().join("Armarium")];
+        let new = dir.path().join(".tabellica").join("config");
+        for old in &olds {
+            fs::create_dir(old).unwrap();
+        }
+        fs::write(olds[0].join("workspace.json"), "{}").unwrap();
+        assert_eq!(move_first(&olds, new.clone()), new);
+        assert!(new.join("workspace.json").is_file());
+        assert!(!olds[0].exists());
+        assert!(olds[1].is_dir());
     }
 
     #[test]

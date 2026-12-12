@@ -36,7 +36,7 @@ For details, see [ADR-0013](../adrs/0013-mcp-server-mode.md).
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--workspace <path>` | Path of `workspace.json` | `%APPDATA%\Tabellica\workspace.json` |
+| `--workspace <path>` | Path of `workspace.json` | `%USERPROFILE%\.tabellica\config\workspace.json` |
 | `--read-only` | Removes the write tools (`execute`, `save_table`, `discard_changes`, `register_source`, `unregister_source`, `export_result`) | Off |
 | `--allow-dir <path>` | A directory from which `register_source` can register files. You can give this option more than one time. | None. Without this option, registration is not possible. |
 | `--query-timeout <sec>` | Query timeout | 60 |

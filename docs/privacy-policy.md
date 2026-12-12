@@ -1,6 +1,6 @@
 # Tabellica privacy policy
 
-Last updated: 2026-12-10
+Last updated: 2026-12-12
 
 Tabellica is a desktop application for tabular files. This page tells you what data it uses.
 
@@ -11,11 +11,11 @@ Tabellica does not send data to the developer or to any other party. It has no t
 ## Data on your computer
 
 - **Your files.** Tabellica reads and writes only the files that you open or register.
-- **Workspace and settings.** Tabellica stores the list of your files and its settings in `%APPDATA%\Tabellica`.
-- **Local data.** Tabellica stores working copies, extracts, scratch files, and logs in `%LOCALAPPDATA%\Tabellica`. Extracts can contain data from your databases. They are not encrypted.
+- **Workspace and settings.** Tabellica stores the list of your files and its settings in `%USERPROFILE%\.tabellica\config`.
+- **Local data.** Tabellica stores working copies, extracts, scratch files, and logs in `%USERPROFILE%\.tabellica\data`. Extracts can contain data from your databases. They are not encrypted.
 - **Passwords.** If you connect to a database, Tabellica stores the password in the Windows Credential Manager. It never writes passwords to its files or logs.
 
-You can delete all of this data: uninstall Tabellica, and then delete the two folders above and the "Tabellica" entries in the Credential Manager.
+You can delete all of this data: uninstall Tabellica, and then delete the folder `%USERPROFILE%\.tabellica` and the "Tabellica" entries in the Credential Manager.
 
 ## Network connections
 

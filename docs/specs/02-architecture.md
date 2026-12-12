@@ -94,7 +94,7 @@ struct ColumnSchema {
 
 For details, see [ADR-0003](../adrs/0003-sqlite-as-engine.md) and [ADR-0006](../adrs/0006-working-copy-edit-model.md).
 
-- Location: `%LOCALAPPDATA%\Tabellica\tmp\session-{pid}-{random}.db`. Each process holds a lock on `session-{pid}-{random}.lock`. Tabellica deletes the files when it stops. At start, Tabellica deletes the files of other sessions whose lock is free (old files that remain after a crash).
+- Location: `%USERPROFILE%\.tabellica\data\tmp\session-{pid}-{random}.db`. Each process holds a lock on `session-{pid}-{random}.lock`. Tabellica deletes the files when it stops. At start, Tabellica deletes the files of other sessions whose lock is free (old files that remain after a crash).
 - Settings: `journal_mode = WAL`, `synchronous = OFF`. Tabellica sets `cache_size` from the size of the physical memory.
 - Objects in the database:
 
@@ -153,5 +153,5 @@ For details, see [ADR-0003](../adrs/0003-sqlite-as-engine.md) and [ADR-0006](../
 
 ## 8. Logs
 
-- Tabellica uses `tracing` and writes rotated logs to `%LOCALAPPDATA%\Tabellica\logs`.
+- Tabellica uses `tracing` and writes rotated logs to `%USERPROFILE%\.tabellica\data\logs`.
 - Logs do not contain cell values or query results. SQL text is logged only at the debug level.
