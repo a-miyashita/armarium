@@ -1,6 +1,6 @@
 [package]
 name = "armarium"
-description = "Armarium: a desktop editor for tabular data with SQL"
+description = "Renamed to Tabellica. Use the crate `tabellica`: a desktop editor for tabular data with SQL"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
