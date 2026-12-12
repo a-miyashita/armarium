@@ -110,7 +110,7 @@ For the behavior, see [04. Workspace](04-workspace.md), section 6.
 
 | ID | Task | Depends on |
 |---|---|---|
-| M7-1 | `workspace`: Add `workspaceId`, `nextScratchNumber`, and `scratch` to the schema (all optional, version stays 1). Keep unknown fields. Take the next number under the workspace lock. Provide the path of the scratch directory (`%LOCALAPPDATA%\Tabellica\scratch\<workspaceId>\`). | M1-2 |
+| M7-1 | `workspace`: Add `workspaceId`, `nextScratchNumber`, and `scratch` to the schema (all optional, version stays 1). Keep unknown fields. Take the next number under the workspace lock. Provide the path of the scratch directory (`%USERPROFILE%\.tabellica\data\scratch\<workspaceId>\`). | M1-2 |
 | M7-2 | `engine`: Replace `save_result_as_source` with `save_result_as_scratch`: take a number, write the result to a temporary file and replace it, register the source with `scratch: true`, delete the temporary file on cancel or error. Reuse the CSV export of M3-7. | M7-1, M3-7 |
 | M7-3 | `engine`: Automatic save of scratch tables (2 seconds after the last change, on tab close, on exit). On failure, treat the table as dirty. Stop the automatic save after `EXTERNAL_MODIFICATION`. | M7-2, M2-4 |
 | M7-4 | `engine`: "Save as" for a scratch source. Reuse `save_table_as` (CSV and TSV only), then clear `scratch` and delete the old file. Ignore a delete error. | M7-2 |

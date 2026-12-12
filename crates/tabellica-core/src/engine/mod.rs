@@ -58,16 +58,16 @@ impl EventSink for NoEvents {
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub workspace_path: PathBuf,
-    /// The directory for the session database (`%LOCALAPPDATA%\Tabellica\tmp`).
+    /// The directory for the session database (`%USERPROFILE%\.tabellica\data\tmp`).
     pub temp_dir: PathBuf,
     pub db: DbSettings,
     /// The maximum number of undo entries for each table.
     pub undo_max_ops: usize,
     /// The maximum total size of the undo entries for each table, in bytes.
     pub undo_max_bytes: u64,
-    /// The root of the scratch directories (`%LOCALAPPDATA%\\Tabellica\\scratch`).
+    /// The root of the scratch directories (`%USERPROFILE%\\.tabellica\\data\\scratch`).
     pub scratch_root: PathBuf,
-    /// The root of the extract directories (`%LOCALAPPDATA%\\Tabellica\\extracts`).
+    /// The root of the extract directories (`%USERPROFILE%\\.tabellica\\data\\extracts`).
     pub extract_root: PathBuf,
     /// The time without changes before Tabellica saves a scratch table.
     pub scratch_idle: Duration,

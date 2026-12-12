@@ -47,6 +47,11 @@ Requirements:
 
 The released installers and packages need none of these.
 
+## Where Tabellica keeps its data
+
+On Windows, the workspace and the local data are in `%USERPROFILE%\.tabellica`. Version 0.4.0 used
+`%APPDATA%\Tabellica` and `%LOCALAPPDATA%\Tabellica`. At the first start, Tabellica moves them.
+
 ## Moving from Armarium
 
 Tabellica was called Armarium until version 0.3 ([ADR-0019](docs/adrs/0019-rename-to-tabellica.md)).
@@ -54,7 +59,7 @@ Tabellica was called Armarium until version 0.3 ([ADR-0019](docs/adrs/0019-renam
 - **Installer**: the Tabellica `.msi` replaces the Armarium `.msi`. If you used the NSIS `.exe`, uninstall Armarium first.
 - **Cargo**: `cargo uninstall armarium armarium-mcp`, then `cargo install tabellica tabellica-mcp`.
 - **Your data**: at the first start, Tabellica moves `%APPDATA%\Armarium` and `%LOCALAPPDATA%\Armarium` to
-  the `Tabellica` folders, and moves the saved passwords. You do not need to do anything.
+  `%USERPROFILE%\.tabellica`, and moves the saved passwords. You do not need to do anything.
 - **Workbooks**: Tabellica opens `.armsql` files. New workbooks use `.tabsql`.
 - **Environment variables**: rename `ARMARIUM_*` to `TABELLICA_*`. The old names work until version 1.0.
 - **MCP clients**: change `armarium-mcp` to `tabellica-mcp` in the configuration (see [MCP server](#mcp-server)).
@@ -116,8 +121,8 @@ scripts/test-postgres.sh stop
 
 | Variable | Meaning |
 |---|---|
-| `TABELLICA_CONFIG_DIR` | Directory of `workspace.json` and `ui-state.json` (default: `%APPDATA%\Tabellica`) |
-| `TABELLICA_DATA_DIR` | Directory of the session database, the scratch files, the extracts, and the logs (default: `%LOCALAPPDATA%\Tabellica`) |
+| `TABELLICA_CONFIG_DIR` | Directory of `workspace.json` and `ui-state.json` (default: `%USERPROFILE%\.tabellica\config`) |
+| `TABELLICA_DATA_DIR` | Directory of the session database, the scratch files, the extracts, and the logs (default: `%USERPROFILE%\.tabellica\data`) |
 | `TABELLICA_LOG` | Log filter, for example `debug` |
 | `TABELLICA_PROFILE` | If set, the core prints the time of each phase of a file read to stderr |
 
