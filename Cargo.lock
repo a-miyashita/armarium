@@ -3986,7 +3986,7 @@ dependencies = [
 
 [[package]]
 name = "tabellica"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "notify",
  "serde",
@@ -4002,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "tabellica-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "calamine",
@@ -4034,7 +4034,7 @@ dependencies = [
 
 [[package]]
 name = "tabellica-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
